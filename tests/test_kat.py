@@ -4,7 +4,7 @@ vectors for FIPS 203, every test case of every parameter set, byte for byte."""
 
 import unittest
 
-from rhodium import reference as ref
+from rhodium import mlkem, reference as ref
 from rhodium.mlkem import MLKEM
 from tests.acvp import groups, h
 
@@ -41,15 +41,18 @@ class ACVP(unittest.TestCase):
         self.assertEqual(counts, {"encapsulation": 75, "decapsulation": 30})
 
     def test_the_input_checks(self):
-        # Sections 7.2 and 7.3: host checks on bytes, no arithmetic in ρ.
+        # Sections 7.2 and 7.3: host checks on bytes, no arithmetic in ρ;
+        # the host's own and the transcription's must both agree with NIST.
         n = 0
         for g in groups("ML-KEM-encapDecap-FIPS203"):
             f, p = g["function"], g["parameterSet"]
             for t in g["tests"]:
                 if f == "encapsulationKeyCheck":
-                    self.assertEqual(ref.ek_check(p, h(t["ek"])), t["testPassed"], (p, t["tcId"]))
+                    for check in (mlkem.ek_check, ref.ek_check):
+                        self.assertEqual(check(p, h(t["ek"])), t["testPassed"], (p, t["tcId"]))
                 elif f == "decapsulationKeyCheck":
-                    self.assertEqual(ref.dk_check(p, h(t["dk"])), t["testPassed"], (p, t["tcId"]))
+                    for check in (mlkem.dk_check, ref.dk_check):
+                        self.assertEqual(check(p, h(t["dk"])), t["testPassed"], (p, t["tcId"]))
                 else:
                     continue
                 n += 1

@@ -122,22 +122,6 @@ def byte_decode(d, b, rows=1):
     return vals.reshape(rows, 256).astype(np.float64)
 
 
-def sample_ntt(seed):
-    """Algorithm 7: rejection sampling from SHAKE-128. Variable length on
-    public input only."""
-    xof = hashlib.shake_128(seed)
-    n = 840
-    while True:
-        c = np.frombuffer(xof.digest(n), dtype=np.uint8).astype(np.int64).reshape(-1, 3)
-        d1 = c[:, 0] + 256 * (c[:, 1] % 16)
-        d2 = c[:, 1] // 16 + 16 * c[:, 2]
-        cand = np.stack([d1, d2], axis=1).reshape(-1)
-        kept = cand[cand < Q]
-        if len(kept) >= 256:
-            return kept[:256].astype(np.float64)
-        n *= 2
-
-
 def sample_cbd(eta, b):
     """Algorithm 8: x - y mod q with x, y sums of eta bits."""
     bits = np.unpackbits(np.frombuffer(b, dtype=np.uint8), bitorder="little").reshape(256, 2, eta)
@@ -145,9 +129,41 @@ def sample_cbd(eta, b):
     return ((x - y) % Q).astype(np.float64)
 
 
+def ek_check(params, ek):
+    """Section 7.2: the length, and every coefficient below q (decoding and
+    encoding again gives the same bytes)."""
+    k = PARAMS[params][0]
+    if len(ek) != 384 * k + 32:
+        return False
+    t = ek[:384 * k]
+    return byte_encode(12, byte_decode(12, t, k)) == t
+
+
+def dk_check(params, dk):
+    """Section 7.3: the length, and the hash of the embedded key."""
+    k = PARAMS[params][0]
+    return len(dk) == 768 * k + 96 and ref.H(dk[384 * k:768 * k + 32]) == dk[768 * k + 32:768 * k + 64]
+
+
 def matrix(rho, k):
-    """Â[i][j] = SampleNTT(rho || j || i), shape (k, k, 256)."""
-    return np.array([[sample_ntt(rho + bytes([j, i])) for j in range(k)] for i in range(k)])
+    """Â[i][j] = SampleNTT(rho || j || i) (Algorithm 7), shape (k, k, 256):
+    rejection sampling from SHAKE-128, the k² streams parsed together.
+    Each entry keeps the first 256 candidates below q, in stream order.
+    Variable length on public input only."""
+    xofs = [hashlib.shake_128(rho + bytes([j, i])) for i in range(k) for j in range(k)]
+    n = 840
+    while True:
+        c = np.frombuffer(b"".join(x.digest(n) for x in xofs), dtype=np.uint8)
+        c = c.astype(np.int64).reshape(k * k, -1, 3)
+        d1 = c[..., 0] + 256 * (c[..., 1] % 16)
+        d2 = c[..., 1] // 16 + 16 * c[..., 2]
+        cand = np.stack([d1, d2], axis=-1).reshape(k * k, -1)
+        kept = cand < Q
+        if (kept.sum(axis=1) >= 256).all():
+            break
+        n *= 2
+    first = np.argsort(~kept, axis=1, kind="stable")[:, :256]
+    return np.take_along_axis(cand, first, axis=1).reshape(k, k, 256).astype(np.float64)
 
 
 # --- ML-KEM ---------------------------------------------------------------------
@@ -218,12 +234,12 @@ class MLKEM:
         return self.keygen_internal(os.urandom(32), os.urandom(32))
 
     def encaps(self, ek):
-        if not ref.ek_check(self.params, ek):
+        if not ek_check(self.params, ek):
             raise ValueError("encapsulation key fails the modulus check")
         return self.encaps_internal(ek, os.urandom(32))
 
     def decaps(self, dk, ct):
         k, du, dv = self.k, self.du, self.dv
-        if len(ct) != 32 * (du * k + dv) or not ref.dk_check(self.params, dk):
+        if len(ct) != 32 * (du * k + dv) or not dk_check(self.params, dk):
             raise ValueError("decapsulation input fails the checks")
         return self.decaps_internal(dk, ct)
