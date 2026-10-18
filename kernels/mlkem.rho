@@ -1,0 +1,61 @@
+/*
+ * The arithmetic of ML-KEM (FIPS 203) over R_q = Z_3329[X]/(X^256 + 1).
+ *
+ * Definitions only: every kernel is these functions plus a block of
+ * declarations and calls, generated per shape by rhodium/kernels.py.
+ *
+ * Rules this file keeps (checked by `rhoc --constant-time`):
+ *   - no `/` or `|` by anything but a constant, no sqrt or transcendentals;
+ *   - a `⌷` index is built from `⍳` and the public tables only;
+ *   - no `⇒`: the number of sweeps never depends on the data.
+ * Every coefficient stays in [0, q); every product of two is reduced before
+ * the next one is taken, so no intermediate reaches 2^29 (bounds per line).
+ */
+
+/* [0, 2q) → [0, q). Largest intermediate 2q. */
+red_sub:{ X (X - (3329.0 × (ind (X >= 3329.0)))) }
+
+/* 2^16 ≡ 2285 (mod q): keep the residue, shrink the value.
+   [0, 2^24) → [0, 650496); 2^24 > q² = 11082241. */
+fold16:{ X
+    (⌊(X / 65536.0)) → H
+    ((H × 2285.0) + (X - (H × 65536.0))) → =
+}
+
+/* Barrett after two folds: [0, 2^24) → [0, q). The folds bring X under
+   86100; the quotient by m = ⌊2^24 / q⌋ = 5039 is then exact or one short,
+   so one red_sub finishes. Largest intermediate 86100 × 5039 < 2^29. */
+red24:{ X
+    (fold16 (fold16 X)) → Y
+    (⌊((Y × 5039.0) / 16777216.0)) → T
+    (red_sub (Y - (T × 3329.0))) → =
+}
+
+/* One layer of the forward NTT (FIPS 203 Algorithm 9) over k polynomials.
+   F: k × 256. Z, P, U: 1 × 256, the layer's rows of ZETA, PARTNER, UPPER.
+   The lower half of a block takes f + ζ·f', the upper f' - ζ·f; both
+   reduce from [0, 2q) with one red_sub. */
+layer:{ F Z P U
+    ((((⍳0 F) × 256.0) + P) ⌷ F) → FP
+    (red24 (Z × ((U × F) + ((1.0 - U) × FP)))) → M
+    (red_sub (((1.0 - U) × (F + M)) + (U × ((FP - M) + 3329.0)))) → =
+}
+
+/* One layer of the inverse NTT (Algorithm 10): lower f + f', upper
+   ζ·(f - f'), the difference reduced before it meets ζ. */
+ilayer:{ F Z P U
+    ((((⍳0 F) × 256.0) + P) ⌷ F) → FP
+    (red_sub (((1.0 - U) × (F + FP)) + (U × ((F - FP) + 3329.0)))) → R
+    (((1.0 - U) × R) + (U × (red24 (Z × R)))) → =
+}
+
+/* The base-case product (Algorithms 11-12) given each operand and its
+   partner in the pair (2i, 2i+1): even cells a0·b0 + a1·b1·γ, odd cells
+   a0·b1 + a1·b0. a1·b1 is reduced before it meets γ. */
+bmul:{ A AP B BP OD GM
+    (red24 (A × B)) → AB
+    (red24 (AP × BP)) → APBP
+    (red24 (A × BP)) → ABP
+    (red24 (AP × B)) → APB
+    (red_sub (((1.0 - OD) × (AB + (red24 (APBP × GM)))) + (OD × (ABP + APB)))) → =
+}
