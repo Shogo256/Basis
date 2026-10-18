@@ -20,3 +20,7 @@ path = "src/main.rs"
 [[bin]]
 name = "exhaust"
 path = "src/bin/exhaust.rs"
+
+[[bin]]
+name = "synth"
+path = "src/bin/synth.rs"
