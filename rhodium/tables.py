@@ -59,3 +59,12 @@ def build():
 
 
 TABLES = build()
+
+# Each layer's row of the four 7 x 256 tables as an input of its own (ZETA0
+# .. ZETA6, and so on): a row is then a declared space a layer reads as it
+# is, where slicing it inside the kernel would cost two sweeps per table per
+# layer (a take applies to a declared space only, so `1 ↑0 (l ↓0 ZETA)` must
+# be flowed through a space first).
+ROWS = {f"{name}{layer}": TABLES[name][layer]
+        for name in ("ZETA", "IZETA", "PARTNER", "UPPER") for layer in range(7)}
+ROWS.update({name: TABLES[name] for name in ("PAIR", "ODD", "GAMMA")})

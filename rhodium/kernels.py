@@ -20,7 +20,7 @@ import subprocess
 
 import numpy as np
 
-from .tables import TABLES
+from .tables import ROWS
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFINITIONS = ROOT / "kernels" / "mlkem.rho"
@@ -48,25 +48,18 @@ def _declare(name, *shape):
     return f"    {name}:◯ □ {' '.join(str(d) for d in shape)}"
 
 
-def _rows(table, upto):
-    """Flow rows 1..upto of a 7 x 256 table into their own spaces: a take
-    applies to a declared space only, so `1 ↑0 (l ↓0 ZETA)` is written as
-    `(l ↓0 ZETA) → ZETAl` and then `1 ↑0 ZETAl`."""
-    return [f"    ({l} ↓0 {table}) → {table}{l}" for l in range(1, upto + 1)]
-
-
-def _row(table, l):
-    return f"(1 ↑0 {table})" if l == 0 else f"(1 ↑0 {table}{l})"
+def _layer_rows(*tables):
+    """Each layer's row of the tables, one 1 x 256 space apiece (see ROWS);
+    a row stretches over the k polynomials."""
+    return [_declare(f"{t}{l}", 1, 256) for t in tables for l in range(7)]
 
 
 def ntt(k):
-    lines = [_declare("F", k, 256)] + [_declare(t, 7, 256) for t in ("ZETA", "PARTNER", "UPPER")]
-    for t in ("ZETA", "PARTNER", "UPPER"):
-        lines += _rows(t, 6)
+    lines = [_declare("F", k, 256)] + _layer_rows("ZETA", "PARTNER", "UPPER")
     src = "F"
     for l in range(7):
         dst = "=" if l == 6 else f"F{l + 1}"
-        lines.append(f"    (layer {src} {_row('ZETA', l)} {_row('PARTNER', l)} {_row('UPPER', l)}) → {dst}")
+        lines.append(f"    (layer {src} ZETA{l} PARTNER{l} UPPER{l}) → {dst}")
         src = dst
     return lines
 
@@ -74,13 +67,11 @@ def ntt(k):
 def intt(k):
     # Inverse layer l runs len = 2 << l, which is forward layer 6 - l: its
     # wiring is that row of PARTNER and UPPER, its ζ row l of IZETA.
-    lines = [_declare("F", k, 256)] + [_declare(t, 7, 256) for t in ("IZETA", "PARTNER", "UPPER")]
-    for t in ("IZETA", "PARTNER", "UPPER"):
-        lines += _rows(t, 6)
+    lines = [_declare("F", k, 256)] + _layer_rows("IZETA", "PARTNER", "UPPER")
     src = "F"
     for l in range(7):
         dst = f"G{l + 1}"
-        lines.append(f"    (ilayer {src} {_row('IZETA', l)} {_row('PARTNER', 6 - l)} {_row('UPPER', 6 - l)}) → {dst}")
+        lines.append(f"    (ilayer {src} IZETA{l} PARTNER{6 - l} UPPER{6 - l}) → {dst}")
         src = dst
     lines.append("    (red24 (G7 × 3303.0)) → =")
     return lines
@@ -208,8 +199,8 @@ def build(name, extra=()):
 
 
 class Kernel:
-    """One compiled kernel. Call it with its input spaces by name; the
-    tables are supplied unless given. Returns OUTPUT, shaped."""
+    """One compiled kernel. Call it with its data inputs by name; the tables
+    are bound once, here. Returns OUTPUT, shaped."""
 
     def __init__(self, name):
         self.name = name
@@ -220,25 +211,32 @@ class Kernel:
         self.lib.rho_kernel_exec_spaces.restype = None
         meta = json.loads(self.lib.rho_kernel_metadata())
         self.spaces = [(s["name"], tuple(s["shape"]), s["role"]) for s in meta["spaces"]]
-        self.inputs = [n for n, _, role in self.spaces if role == "input"]
         self.output_shape = next(shape for n, shape, _ in self.spaces if n == "OUTPUT")
+        # The pointer table is made once: tables bound, intermediates left
+        # null (the kernel's own); a call fills in its data and OUTPUT.
         self._table = (ctypes.c_void_p * len(self.spaces))()
+        self._tables = []
+        self.inputs = {}
+        for i, (name, shape, role) in enumerate(self.spaces):
+            if name == "OUTPUT":
+                self._out = i
+            elif role == "input" and name in ROWS:
+                buf = np.ascontiguousarray(ROWS[name], dtype=np.float64)
+                self._tables.append(buf)
+                self._table[i] = buf.ctypes.data
+            elif role == "input":
+                self.inputs[name] = (i, int(np.prod(shape)))
 
     def __call__(self, **given):
         keep = []
+        for name, (i, cells) in self.inputs.items():
+            buf = np.ascontiguousarray(given[name], dtype=np.float64)
+            if buf.size != cells:
+                raise ValueError(f"{self.name}: {name} has {buf.size} cells, the kernel wants {cells}")
+            keep.append(buf)
+            self._table[i] = buf.ctypes.data
         out = np.empty(self.output_shape)
-        for i, (name, shape, role) in enumerate(self.spaces):
-            if name == "OUTPUT":
-                self._table[i] = out.ctypes.data
-            elif role == "input":
-                value = given[name] if name in given else TABLES[name]
-                buf = np.ascontiguousarray(value, dtype=np.float64)
-                if buf.size != int(np.prod(shape)):
-                    raise ValueError(f"{self.name}: {name} has {buf.size} cells, the kernel wants {shape}")
-                keep.append(buf)
-                self._table[i] = buf.ctypes.data
-            else:
-                self._table[i] = None
+        self._table[self._out] = out.ctypes.data
         self.lib.rho_kernel_exec_spaces(self._table)
         return out
 

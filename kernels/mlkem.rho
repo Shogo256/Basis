@@ -17,19 +17,18 @@ red_sub:{ X (X - (3329.0 × (ind (X >= 3329.0)))) }
 
 /* 2^16 ≡ 2285 (mod q): keep the residue, shrink the value.
    [0, 2^24) → [0, 650496); 2^24 > q² = 11082241. */
-fold16:{ X
-    (⌊(X / 65536.0)) → H
-    ((H × 2285.0) + (X - (H × 65536.0))) → =
-}
+fold16:{ X (((⌊(X / 65536.0)) × 2285.0) + (X - ((⌊(X / 65536.0)) × 65536.0))) }
 
-/* Barrett after two folds: [0, 2^24) → [0, q). The folds bring X under
-   86100; the quotient by m = ⌊2^24 / q⌋ = 5039 is then exact or one short,
-   so one red_sub finishes. Largest intermediate 86100 × 5039 < 2^29. */
-red24:{ X
-    (fold16 (fold16 X)) → Y
-    (⌊((Y × 5039.0) / 16777216.0)) → T
-    (red_sub (Y - (T × 3329.0))) → =
-}
+/* Barrett on [0, 86101): the quotient by m = ⌊2^24 / q⌋ = 5039 is exact or
+   one short, so one red_sub finishes. Largest intermediate
+   86100 × 5039 < 2^29. */
+barrett:{ Y (red_sub (Y - ((⌊((Y × 5039.0) / 16777216.0)) × 3329.0))) }
+
+/* [0, 2^24) → [0, q): two folds bring X under 86100, then Barrett.
+   The reductions are expressions, not flows: a call hoists a compound
+   argument into a space read by the one flow that follows, which the
+   compiler fuses back, so a whole reduction is part of one sweep. */
+red24:{ X (barrett (fold16 (fold16 X))) }
 
 /* One layer of the forward NTT (FIPS 203 Algorithm 9) over k polynomials.
    F: k × 256. Z, P, U: 1 × 256, the layer's rows of ZETA, PARTNER, UPPER.
