@@ -2,10 +2,13 @@
 """Layer 5 of the spec (§9), dynamic part: is a kernel's time independent of
 its secret inputs? A dudect-style test: each kernel is run N times per
 class, class 0 with one fixed secret, class 1 with a fresh random one, the
-classes interleaved at random, each value copied into the same buffer
-before its call, every call timed alone with rdtscp (ct/dudect.c). Welch's t is computed on all measurements and, as dudect
-does, on the measurements below a range of percentiles (cropping the long
-tail that interrupts and frequency changes put there). The test fails when
+classes interleaved at random. The inputs are written ahead in batches of
+64 by one pass for both classes, and a call only points the kernel at its
+own, so nothing just before a call depends on its class; every call is
+timed alone with rdtscp (ct/dudect.c). --same runs A/A: class 1 gets the
+fixed value too, which shows the t this machine gives when nothing differs. Welch's t is computed on all measurements
+and, as dudect does, on the measurements below a range of percentiles
+(cropping the long tail that interrupts and frequency changes put there). The test fails when
 any |t| reaches 4.5. Public inputs (the matrix, the tables) are fixed.
 
     python3 ct/dudect.py [--n 1000000] [KERNEL ...]
@@ -25,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 from rhodium import kernels  # noqa: E402
 
 Q = 3329
-POOL = 4096
+BATCH = 64  # as in ct/dudect.c
 
 # kernel: (secret inputs, value range of each: q for coefficients, else 2^d)
 SECRETS = {
@@ -55,7 +58,7 @@ def welch(a, b):
     return (a.mean() - b.mean()) / np.sqrt(va / len(a) + vb / len(b))
 
 
-def test(name, n, lib, rng):
+def test(name, n, lib, rng, same=False):
     k = kernels.kernel(name)
     secrets = SECRETS[name]
     table = k._table
@@ -66,14 +69,14 @@ def test(name, n, lib, rng):
             buf = rng.integers(0, Q, cells).astype(np.float64)
             keep.append(buf)
             table[slot] = buf.ctypes.data
-    slots, work, fixed, pools, cells = [], [], [], [], []
+    slots, batch, fixed, cells, bounds = [], [], [], [], []
     for space, bound in secrets.items():
         slot, c = k.inputs[space]
         slots.append(slot)
         cells.append(c)
-        work.append(np.zeros(c))
+        bounds.append(bound)
+        batch.append(np.zeros(BATCH * c))
         fixed.append(rng.integers(0, bound, c).astype(np.float64))
-        pools.append(rng.integers(0, bound, (POOL, c)).astype(np.float64))
     out = np.empty(k.output_shape)
     table[k._out] = out.ctypes.data
     classes = rng.integers(0, 2, n).astype(np.uint8)
@@ -81,11 +84,10 @@ def test(name, n, lib, rng):
     ns = len(slots)
     P = ctypes.POINTER(ctypes.c_double)
     lib.measure(ctypes.cast(k.lib.rho_kernel_exec_spaces, ctypes.c_void_p), table, ctypes.c_long(ns),
-                (ctypes.c_long * ns)(*slots), (P * ns)(*[w.ctypes.data_as(P) for w in work]),
-                (P * ns)(*[f.ctypes.data_as(P) for f in fixed]),
-                (P * ns)(*[p.ctypes.data_as(P) for p in pools]), (ctypes.c_long * ns)(*cells),
-                ctypes.c_long(POOL), ctypes.c_long(n), classes.ctypes.data_as(ctypes.c_void_p),
-                cycles.ctypes.data_as(ctypes.c_void_p))
+                (ctypes.c_long * ns)(*slots), (P * ns)(*[b.ctypes.data_as(P) for b in batch]),
+                (P * ns)(*[f.ctypes.data_as(P) for f in fixed]), (ctypes.c_long * ns)(*cells), (ctypes.c_long * ns)(*bounds), ctypes.c_long(n),
+                classes.ctypes.data_as(ctypes.c_void_p), ctypes.c_uint64(int(rng.integers(1, 2**63))),
+                ctypes.c_int(int(same)), cycles.ctypes.data_as(ctypes.c_void_p))
     c = cycles.astype(np.float64)
     a, b = c[classes == 0], c[classes == 1]
     ts = {"all": welch(a, b)}
@@ -100,12 +102,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("names", nargs="*", default=list(SECRETS))
     parser.add_argument("--n", type=int, default=1_000_000)
+    parser.add_argument("--same", action="store_true",
+                        help="an A/A run: class 1 gets the fixed value too, to see what t the machine gives alone")
     args = parser.parse_args()
     lib = harness()
     rng = np.random.default_rng(20261018)
     failed = 0
     for name in args.names:
-        worst, ts, med0, med1 = test(name, args.n, lib, rng)
+        worst, ts, med0, med1 = test(name, args.n, lib, rng, args.same)
         verdict = "pass" if worst < 4.5 else "FAIL"
         detail = ", ".join(f"{k} {v:+.2f}" for k, v in ts.items())
         print(f"{name:18s} {verdict}: max |t| {worst:.2f} over {args.n} calls "
