@@ -1,0 +1,213 @@
+# Rhodium
+
+**The arithmetic of ML-KEM (FIPS 203), written in ρ.** One source per kernel
+becomes a native kernel (`.so`, C ABI), a JAX module and a SystemVerilog
+circuit; a Python host does the bytes, the hashes, the sampling and the
+control flow, and calls the kernels for every operation on coefficients mod
+q = 3329. The work follows the specification *耐量子暗号の算術核 実装仕様書*
+(2026-10-18) through its first stage, M1–M4.
+
+```python
+from rhodium.mlkem import MLKEM
+
+kem = MLKEM("ML-KEM-768")          # or ML-KEM-512, ML-KEM-1024
+ek, dk = kem.keygen()
+key, ct = kem.encaps(ek)
+assert kem.decaps(dk, ct) == key
+kem.zeroize()                      # overwrite what the kernels left in memory
+```
+
+## What is in it
+
+| Path | What |
+|---|---|
+| `kernels/mlkem.rho` | The functions: the reductions `red_sub`, `fold16`, `barrett`, `red24`; the forward layer `combine`, `butterfly`, `layer`; the inverse `isum`, `ipick`, `ibutterfly`, `ilayer`; the base-case product `bsum`, `bmul` |
+| `rhodium/kernels.py` | Each kernel as those functions plus declarations and calls, per shape; compiled by `rhoc`, called through `rho_kernel_exec_spaces` |
+| `rhodium/tables.py` | The public tables: for each NTT layer its row of ζ (in forward and in inverse order), of partners and of halves; the pair, parity and γ tables |
+| `rhodium/mlkem.py` | The host: K-PKE and ML-KEM (Algorithms 13–21), the input checks of 7.2 and 7.3, on a ρ core or on the reference |
+| `rhodium/reference.py` | FIPS 203 transcribed line by line in Python integers: the oracle, sharing nothing with the kernels |
+| `tests/` | Layers 1 and 2: every kernel against the reference, the NTT's algebra, NIST's ACVP vectors, OpenSSL |
+| `rhodium/trace.py`, `rhodium/jaxcheck.py`, `check/` | Layer 3: the kernel, the interpreter, fixed point, the circuit and JAX on every recorded ACVP call |
+| `formal/prove.py`, `check/src/bin/exhaust.rs` | Layer 4: the arithmetic's circuits proved by sby and bitwuzla; `red24` over all 2^24 inputs |
+| `ct/` | Layer 5: the constant-time lint and code audit, and a dudect-style timing test |
+| `check/src/bin/synth.rs` | Area and clock of a kernel's circuit on an ECP5 (Yosys, nextpnr) |
+| `vectors/acvp/` | NIST's ACVP vectors for FIPS 203 (provenance and hashes in its README) |
+
+33 kernels cover the three parameter sets: forward and inverse NTT,
+base-case product, matrix-vector and inner product for k = 2, 3, 4 (and the
+inverse for one polynomial), sums and a difference, and compression and
+decompression for d = 1, 4, 5, 10, 11.
+
+## Running it
+
+The toolchain is the Nix shell in this directory; ρ is expected beside it
+(`../ρ_Lang`, built with `cargo build --release`), or `rhoc` on the path, or
+`RHOC` set.
+
+```bash
+nix develop path:.
+```
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+```bash
+scripts/layer3.sh
+```
+
+```bash
+python3 formal/prove.py red24
+```
+
+```bash
+python3 ct/audit.py && python3 ct/dudect.py
+```
+
+## Results
+
+Measured on this machine (Intel i7-8550U, 4 cores, Linux 7.0, ρ at
+00f3bb3), 2026-10-18 and 19. The five layers are those of the spec's §9.
+
+**Layer 1, the mathematics.** Every kernel equals `reference.py` on random
+inputs (hypothesis, 40 examples per property) and at the extremes; compression
+and decompression over every coefficient; INTT(NTT(f)) = f; and
+NTT(f · g) = NTT(f) ∘ NTT(g) against a schoolbook product mod X^256 + 1.
+
+**Layer 2, the standard.** The Python host on the ρ core matches NIST's ACVP
+vectors for FIPS 203 byte for byte: 75 key generations, 75 encapsulations and
+30 decapsulations over ML-KEM-512, -768 and -1024, and the 60 key checks.
+OpenSSL 3.5.5's ML-KEM agrees on keys from the same seed, ciphertexts from the
+same message and the implicit-rejection key of a tampered ciphertext (8 cases
+per parameter set).
+
+**Layer 3, the three targets.** The 180 ACVP cases make 1,971 kernel calls
+over the 33 kernels. On every one, the compiled kernel equals ρ's reference
+interpreter, the interpreter in 32-bit fixed point equals it in binary64, the
+circuit at `--fixed 32.0` (Verilator) equals the fixed-point interpreter, and
+the jitted JAX module equals the kernel — bit for bit, every call of every
+kernel (`scripts/layer3.sh`, 14 min with 33 circuits built by Verilator).
+
+**Layer 4, the circuits proved.** sby with bitwuzla, every input in range at
+once, on the RTL and on the netlist Yosys synthesises:
+
+| Function | Meaning | RTL | Netlist |
+|---|---|---|---|
+| `red24` | x mod q for every x < 2^24 | PASS, 9 min 36 s | PASS, 23 min |
+| `red_sub` | x mod q for every x < 2q | PASS, 2 s | PASS, 3 s |
+| `combine` | f + T, f' - T mod q (Algorithm 9) | PASS, 3 s | PASS, 9 s |
+| `isum`, `ipick` | f + f', f - f' mod q; the choice (Algorithm 10) | PASS, 3 s, 2 s | PASS, 7 s, 4 s |
+| `bsum` | a0·b0 + a1·b1·γ, a0·b1 + a1·b0 from their reduced terms | PASS, 3 s | PASS, 8 s |
+
+Every red24 in the kernels reduces a product of two values under q, so under
+q^2 < 2^24; the parts compose into `butterfly`, `ibutterfly` and `bmul`.
+Proved whole, those three did not finish in over an hour each (a product of
+two free values meeting a reduction), so they are not claimed whole. Each
+part with its meaning one off fails in 2–3 s, so no proof is vacuous.
+`red24` also gives x mod q for all 2^24 inputs in the interpreter in
+binary64 (40 s) and in fixed point (50 s).
+
+**Layer 5, constant time.** (a) `rhoc --constant-time` with the tables public
+passes all 33 kernels and refuses them without `--public`. (b) In the code
+the compiler produced: no call to sqrt, exp, log, sin, cos or pow; every
+`fdiv` by a constant; the only division instructions are compression's
+division by q (`vdivpd`, `vdivsd`). (c) `ct/dudect.py`, a million calls per
+kernel, fixed against random secrets, Welch's t on all calls and below the
+50th to 99th percentiles: `ntt_k3` 1.93, `intt_k3` 1.00, `matvec_k3` 1.46,
+`inner_k3` 1.40, `compress_d10_k3` 2.25, `compress_d1_k1` 1.42 at most — under
+4.5, so no leak shows. `decompress_d10_k3` gave 8.12 once, below the median;
+three repeats gave at most 1.97, and two A/A runs (both classes the same
+value) 3.26 and 1.62, so it is read as noise, and written down. The harness
+is the third: the first two copied each input in just before its call, and
+an A/A run with them gave |t| up to 106 on a 350-cycle kernel — the copy, not
+the kernel. Now inputs are written ahead in batches, as dudect does, and A/A
+runs stay under 3.3. The CPU is an i7-8550U (Kaby Lake R); the kernels'
+division by q in compression showed no dependence here, which says nothing
+about cores whose divider has an early exit (§12, risk 3).
+
+**Memory.** `rho_kernel_zeroize`: after one `ntt_k3` call 9,984 coefficients
+lie on the stack below the caller; after zeroize, none.
+
+**Speed, against §10's design values** (`scripts/bench.py`, quiet machine).
+
+| What | Measured | §10 design value |
+|---|---|---|
+| `ntt_k3`, one thread, at the C ABI | 31.7 us (best of 20 x 200) | start under 50 us, aim for 20 us |
+| `intt_k3` / `matvec_k3` / `inner_k3` | 29.8 / 76.9 / 25.0 us | — |
+| `compress_d10_k3` / `decompress_d10_k3` | 0.9 / 0.6 us | — |
+| ML-KEM-768 Encaps, Python host | 0.93 ms best, 1.02 ms median of 300 | under 1 ms |
+| ML-KEM-768 KeyGen / Decaps | 0.67 / 1.07 ms best (0.72 / 1.17 median) | — |
+| ML-KEM-512 KeyGen / Encaps / Decaps | 0.44 / 0.67 / 0.80 ms best | — |
+| ML-KEM-1024 KeyGen / Encaps / Decaps | 0.90 / 1.18 / 1.35 ms best | — |
+
+`ntt_k3` meets the starting value and misses the aim. Of its 14 sweeps, the
+seven that read a partner by `⌷` run one cell at a time (about 2.3 us each,
+half the transform); a vector gather in ρ's compiler is the remedy §12
+(risk 6) names, and was not done. The first kernels took 64 us at the ABI
+(137 sweeps); writing the reductions so that they fuse, passing the table
+rows as inputs, and ρ's vector path for a row stretched over rows brought it
+to 31.7. The first host took 5.2 ms per Encaps, mostly in a key check done
+on Python bit lists and in sampling the matrix one entry at a time.
+
+**Circuits on an ECP5-85k** (`--fixed 32.0`, Yosys 0.67 and nextpnr 0.11 out
+of context; before the stage pipelining of M5; `check/src/bin/synth.rs`):
+
+| Kernel | LUT4 | FF | DSP | Block RAM | Clock |
+|---|---|---|---|---|---|
+| `ntt_k3` | 17,211 | 9,815 | 112 | 98 | 21.9 MHz |
+| `intt_k3` | 17,973 | 11,733 | 119 | 98 | 31.8 MHz |
+| `matvec_k3` | 14,524 | 5,735 | 50 | 60 | 37.8 MHz |
+| `compress_d10_k3` | 63 | 195 | 4 | 0 | 51.9 MHz |
+
+§10 designed `ntt_k3` at 14 DSP, 5–7k LUT4 and 7–9 block RAMs, fitting an
+ECP5-25k, and 30–50 MHz before pipelining; it measures 112 DSP, 17k LUT4, 98
+block RAMs (it fits the 85k, not the 25k) and 21.9 MHz. The design value
+assumed 18-bit products; the cells are 32-bit, so each product of two
+variables takes four 18 x 18 blocks, and ρ's emitter keeps a replay copy of
+the k x 256 grid for every stage that reads by `⌷`. Choosing the halves by
+`ind` of a comparison rather than a product took the DSPs from 140 to 112.
+With the tables as one port per layer row, the kernel needs 805 pins where
+the part has 365, hence the out-of-context placement: a real design would
+feed the tables from ROM (§12's open question; the numbers argue for ROM).
+Narrowing the cells and pipelining the stages belong to M5.
+
+## Where it departs from the specification
+
+- **Tables are passed one layer's row at a time** (`ZETA0` … `ZETA6`, and the
+  same for `IZETA`, `PARTNER`, `UPPER`), each declared `1 × 256` and stretched
+  over the k polynomials. ρ refuses a take of a computed value, so
+  `1 ↑0 (l ↓0 ZETA)` would need two flows per table per layer (§12, risk 2);
+  a row of its own is read as it is. ρ stretches an axis of length one, not
+  a missing axis, hence `1 × 256`.
+- **Two more kinds of kernel**: `add_k` and `sub_k1`. Encrypt adds e1, e2 and
+  μ after the inverse NTT and Decrypt subtracts, outside the NTT domain, which
+  the kernel list of §7 has no kernel for; and `intt_k1` for the one
+  polynomial v. 33 kernels in all, where §7 counts 21.
+- **The reductions are expressions** (`fold16`, `barrett`, `red24`), so that
+  ρ fuses each into the sweep that uses it; a layer is two sweeps (the
+  partner's read by `⌷`, and the butterfly), not one (§5.2). The butterflies
+  pick their half with `ind` of a comparison, one bit in a circuit, rather
+  than a product by U.
+- **Layer 2 uses every ACVP vector** of the three parameter sets, not a subset
+  of 100, and OpenSSL 3.5 as a second oracle in place of pq-crystals' `.rsp`
+  (ACVP is primary, §12 risk 7).
+- **Layer 3's JAX leg** compares the JAX module with the compiled kernel, which
+  is itself compared with the interpreter on the same calls.
+- **Layer 4** proves each arithmetic function of one cell against its meaning
+  on the RTL, and the same property on the netlist Yosys synthesises (generic
+  gates), rather than a miter between the two: an RTL and a netlist that
+  both meet the meaning for every input in range are equivalent over that
+  range. `layer`'s arithmetic is proved in its parts (`red24`, `combine`);
+  the `⌷` that reads the partner is wiring, held to the interpreter by
+  layer 3 on every recorded call.
+- **`rho_kernel_zeroize`** clears the kept scratch and also overwrites the
+  stack: ρ keeps every space under 64 KB on the entrypoint's stack, which is
+  where all of this core's intermediates live (§8 assumed the kept scratch).
+- **ρ had to change in more places than §8 lists** (all in ρ's history and
+  changelog): the interval analysis ran `rhoc` out of memory on seven NTT
+  layers; a row stretched over rows ran one cell at a time; fusion copied a
+  fold into a reader that named it twice; and the circuit and JAX emitters
+  read `ind` of a comparison as the mask's indicator, wrong where a zero
+  passes — found by the formal proof of the butterfly.
+- **No CI server.** This repository has no remote; `scripts/check.sh` is what
+  CI would run.
