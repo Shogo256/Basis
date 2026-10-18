@@ -140,9 +140,9 @@ lie on the stack below the caller; after zeroize, none.
 | ML-KEM-512 KeyGen / Encaps / Decaps | 0.44 / 0.67 / 0.80 ms best | — |
 | ML-KEM-1024 KeyGen / Encaps / Decaps | 0.90 / 1.18 / 1.35 ms best | — |
 
-`ntt_k3` meets the starting value and misses the aim. Of its 14 sweeps, the
-seven that read a partner by `⌷` run one cell at a time (about 2.3 us each,
-half the transform); a vector gather in ρ's compiler is the remedy §12
+`ntt_k3` meets the starting value and misses the aim. Of its 14 sweeps
+(`rhoc build/ntt_k3.rho --explain` lists them), the seven that read a partner
+by `⌷` run one cell at a time (about 2.3 us each, half the transform); a vector gather in ρ's compiler is the remedy §12
 (risk 6) names, and was not done. The first kernels took 64 us at the ABI
 (137 sweeps); writing the reductions so that they fuse, passing the table
 rows as inputs, and ρ's vector path for a row stretched over rows brought it
@@ -169,7 +169,11 @@ the k x 256 grid for every stage that reads by `⌷`. Choosing the halves by
 With the tables as one port per layer row, the kernel needs 805 pins where
 the part has 365, hence the out-of-context placement: a real design would
 feed the tables from ROM (§12's open question; the numbers argue for ROM).
-Narrowing the cells and pipelining the stages belong to M5.
+`--explain` with `--emit-sv` shows where it goes: 63 stages, because the
+circuit, unlike the kernel, keeps every flow a function call makes; 7
+products of two variables and 42 by a constant at 32 bits, which are the 112
+DSP blocks; 21 replay memories. Fusing stages in the circuit, narrowing the
+cells and pipelining the stages belong to M5.
 
 ## Where it departs from the specification
 
