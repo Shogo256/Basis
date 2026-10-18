@@ -31,12 +31,15 @@ barrett:{ Y (red_sub (Y - ((⌊((Y × 5039.0) / 16777216.0)) × 3329.0))) }
 red24:{ X (barrett (fold16 (fold16 X))) }
 
 /* The butterfly of Algorithm 9 at one cell, given its partner FP, its
-   twiddle Z and whether it is in the upper half (U): the lower half takes
-   f + ζ·f', the upper f' - ζ·f; both reduce from [0, 2q) with one
-   red_sub. Proved for every F, FP, Z < q by sby (formal/). */
+   twiddle Z and whether it is in the upper half (U, 0 or 1): the lower
+   half takes f + ζ·f', the upper f' - ζ·f; both reduce from [0, 2q) with
+   one red_sub. The halves are chosen by `ind` of a comparison, which a
+   circuit holds in one bit, so the choice costs an AND where a product
+   by U would cost a multiplier. Proved for every F, FP, Z < q by sby
+   (formal/). */
 butterfly:{ F FP Z U
-    (red24 (Z × ((U × F) + ((1.0 - U) × FP)))) → M
-    (red_sub (((1.0 - U) × (F + M)) + (U × ((FP - M) + 3329.0)))) → =
+    (red24 (Z × (((ind (U > 0.0)) × F) + ((ind (U < 1.0)) × FP)))) → M
+    (red_sub (((ind (U < 1.0)) × (F + M)) + ((ind (U > 0.0)) × ((FP - M) + 3329.0)))) → =
 }
 
 /* One layer of the forward NTT over k polynomials. F: k × 256. Z, P, U:
@@ -50,8 +53,8 @@ layer:{ F Z P U
 /* The butterfly of Algorithm 10: lower f + f', upper ζ·(f - f'), the
    difference reduced before it meets ζ. Proved like butterfly. */
 ibutterfly:{ F FP Z U
-    (red_sub (((1.0 - U) × (F + FP)) + (U × ((F - FP) + 3329.0)))) → R
-    (((1.0 - U) × R) + (U × (red24 (Z × R)))) → =
+    (red_sub (((ind (U < 1.0)) × (F + FP)) + ((ind (U > 0.0)) × ((F - FP) + 3329.0)))) → R
+    (((ind (U < 1.0)) × R) + ((ind (U > 0.0)) × (red24 (Z × R)))) → =
 }
 
 /* One layer of the inverse NTT. */
@@ -69,5 +72,5 @@ bmul:{ A AP B BP OD GM
     (red24 (AP × BP)) → APBP
     (red24 (A × BP)) → ABP
     (red24 (AP × B)) → APB
-    (red_sub (((1.0 - OD) × (AB + (red24 (APBP × GM)))) + (OD × (ABP + APB)))) → =
+    (red_sub (((ind (OD < 1.0)) × (AB + (red24 (APBP × GM)))) + ((ind (OD > 0.0)) × (ABP + APB)))) → =
 }
