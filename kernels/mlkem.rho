@@ -30,17 +30,18 @@ barrett:{ Y (red_sub (Y - ((⌊((Y × 5039.0) / 16777216.0)) × 3329.0))) }
    compiler fuses back, so a whole reduction is part of one sweep. */
 red24:{ X (barrett (fold16 (fold16 X))) }
 
+/* Algorithm 9's butterfly once T = ζ·f' mod q is known: the lower half
+   (U = 0) takes f + T, the upper (U = 1) f' - T, each reduced from [0, 2q)
+   by one red_sub. The halves are chosen by `ind` of a comparison, which a
+   circuit holds in one bit, so the choice costs an AND where a product by
+   U would cost a multiplier. */
+combine:{ F FP T U (red_sub (((ind (U < 1.0)) × (F + T)) + ((ind (U > 0.0)) × ((FP - T) + 3329.0)))) }
+
 /* The butterfly of Algorithm 9 at one cell, given its partner FP, its
-   twiddle Z and whether it is in the upper half (U, 0 or 1): the lower
-   half takes f + ζ·f', the upper f' - ζ·f; both reduce from [0, 2q) with
-   one red_sub. The halves are chosen by `ind` of a comparison, which a
-   circuit holds in one bit, so the choice costs an AND where a product
-   by U would cost a multiplier. Proved for every F, FP, Z < q by sby
-   (formal/). */
-butterfly:{ F FP Z U
-    (red24 (Z × (((ind (U > 0.0)) × F) + ((ind (U < 1.0)) × FP)))) → M
-    (red_sub (((ind (U < 1.0)) × (F + M)) + ((ind (U > 0.0)) × ((FP - M) + 3329.0)))) → =
-}
+   twiddle Z and its half U. ζ times the upper value is under q² < 2^24, so
+   red24 takes it to ζ·f' mod q and combine finishes; formal/ proves red24
+   and combine for every input in range, and butterfly whole. */
+butterfly:{ F FP Z U (combine F FP (red24 (Z × (((ind (U > 0.0)) × F) + ((ind (U < 1.0)) × FP)))) U) }
 
 /* One layer of the forward NTT over k polynomials. F: k × 256. Z, P, U:
    1 × 256, the layer's rows of ZETA, PARTNER, UPPER, stretched over the
@@ -50,11 +51,19 @@ layer:{ F Z P U
     (butterfly F FP Z U) → =
 }
 
+/* Algorithm 10's sum and difference: the lower half f + f', the upper
+   f - f', each mod q. */
+isum:{ F FP U (red_sub (((ind (U < 1.0)) × (F + FP)) + ((ind (U > 0.0)) × ((F - FP) + 3329.0)))) }
+
+/* The lower half keeps R; the upper takes ZR = ζ·R mod q. */
+ipick:{ R ZR U (((ind (U < 1.0)) × R) + ((ind (U > 0.0)) × ZR)) }
+
 /* The butterfly of Algorithm 10: lower f + f', upper ζ·(f - f'), the
-   difference reduced before it meets ζ. Proved like butterfly. */
+   difference reduced before it meets ζ (ζ·R < q² < 2^24). Proved in parts
+   (red24, isum, ipick) and whole, like butterfly. */
 ibutterfly:{ F FP Z U
-    (red_sub (((ind (U < 1.0)) × (F + FP)) + ((ind (U > 0.0)) × ((F - FP) + 3329.0)))) → R
-    (((ind (U < 1.0)) × R) + ((ind (U > 0.0)) × (red24 (Z × R)))) → =
+    (isum F FP U) → R
+    (ipick R (red24 (Z × R)) U) → =
 }
 
 /* One layer of the inverse NTT. */
@@ -63,14 +72,19 @@ ilayer:{ F Z P U
     (ibutterfly F FP Z U) → =
 }
 
+/* The base-case product's last step: even cells (OD = 0) AB + GAP, odd
+   cells ABP + APB, each a sum of two values under q reduced once. */
+bsum:{ AB GAP ABP APB OD (red_sub (((ind (OD < 1.0)) × (AB + GAP)) + ((ind (OD > 0.0)) × (ABP + APB)))) }
+
 /* The base-case product (Algorithms 11-12) given each operand and its
    partner in the pair (2i, 2i+1): even cells a0·b0 + a1·b1·γ, odd cells
-   a0·b1 + a1·b0. a1·b1 is reduced before it meets γ. Proved like
-   butterfly. */
+   a0·b1 + a1·b0. Every product is of two values under q, so under 2^24
+   for red24; a1·b1 is reduced before it meets γ. Proved in parts (red24,
+   bsum) and whole, like butterfly. */
 bmul:{ A AP B BP OD GM
     (red24 (A × B)) → AB
     (red24 (AP × BP)) → APBP
     (red24 (A × BP)) → ABP
     (red24 (AP × B)) → APB
-    (red_sub (((ind (OD < 1.0)) × (AB + (red24 (APBP × GM)))) + ((ind (OD > 0.0)) × (ABP + APB)))) → =
+    (bsum AB (red24 (APBP × GM)) ABP APB OD) → =
 }

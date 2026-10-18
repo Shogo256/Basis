@@ -11,7 +11,10 @@ on the netlist Yosys synthesises from the circuit (`synth -flatten`, generic
 gates), so the synthesised design is held to the meaning too, not only the
 RTL.
 
-    python3 formal/prove.py [NAME ...] [--netlist] [--timeout SECONDS]
+    python3 formal/prove.py [NAME ...] [--netlist] [--control] [--timeout SECONDS]
+
+With no name it proves the parts (PARTS), which cover the kernels'
+arithmetic; --control proves each with a meaning one off, which must fail.
 """
 
 import argparse
@@ -27,12 +30,43 @@ from rhodium import kernels  # noqa: E402
 
 Q = 3329
 
-# name: (inputs, assumptions on them, the meaning as a 64-bit expression)
+COEFF = lambda *names: [c for n in names for c in (f"{n} >= 0", f"{n} < 3329")]
+HALF = lambda n: [f"{n} >= 0", f"{n} <= 1"]
+
+# name: (inputs, assumptions on them, the meaning as a 64-bit expression).
+# The parts compose into the whole: each red24 in the kernels reduces a
+# product of two values under q, so under q^2 < 2^24, where red24 is proved;
+# what the other parts take as T, ZR, GAP, AB, ... is such a red24's result.
 CASES = {
     "red24": (
         ["X"],
         ["X >= 0", "X < 64'sd16777216"],
         "X % 3329",
+    ),
+    "red_sub": (
+        ["X"],
+        ["X >= 0", "X < 6658"],
+        "X % 3329",
+    ),
+    "combine": (
+        ["F", "FP", "T", "U"],
+        COEFF("F", "FP", "T") + HALF("U"),
+        "(U == 0) ? (F + T) % 3329 : (FP - T + 3329) % 3329",
+    ),
+    "isum": (
+        ["F", "FP", "U"],
+        COEFF("F", "FP") + HALF("U"),
+        "(U == 0) ? (F + FP) % 3329 : (F - FP + 3329) % 3329",
+    ),
+    "ipick": (
+        ["R", "ZR", "U"],
+        COEFF("R", "ZR") + HALF("U"),
+        "(U == 0) ? R : ZR",
+    ),
+    "bsum": (
+        ["AB", "GAP", "ABP", "APB", "OD"],
+        COEFF("AB", "GAP", "ABP", "APB") + HALF("OD"),
+        "(OD == 0) ? (AB + GAP) % 3329 : (ABP + APB) % 3329",
     ),
     "butterfly": (
         ["F", "FP", "Z", "U"],
@@ -53,6 +87,12 @@ CASES = {
 }
 
 
+# Every part, which together cover the kernels' arithmetic; the whole
+# functions (butterfly, ibutterfly, bmul) are named explicitly, being far
+# slower for the solver: a product of two free values meets a reduction.
+PARTS = ["red24", "red_sub", "combine", "isum", "ipick", "bsum"]
+
+
 def program(name):
     inputs = CASES[name][0]
     decls = "\n".join(f"    {i}:◯ □ 1 1" for i in inputs)
@@ -60,8 +100,11 @@ def program(name):
             + f"{{\n{decls}\n    ({name} {' '.join(inputs)}) → =\n}}\n")
 
 
-def wrapper(name, latency):
+def wrapper(name, latency, control=False):
     inputs, assumptions, meaning = CASES[name]
+    if control:
+        # A meaning one off: the property must fail, or it checks nothing.
+        meaning = f"({meaning}) + 1"
     lines = [f"// {name}: one cell in, and the cell out is what {name} means.",
              "module prop (input logic clk);"]
     for i in inputs:
@@ -95,7 +138,7 @@ def wrapper(name, latency):
     return "\n".join(lines) + "\n"
 
 
-def prepare(name, work, netlist):
+def prepare(name, work, netlist, control=False):
     work.mkdir(parents=True, exist_ok=True)
     (work / f"{name}.rho").write_text(program(name), encoding="utf-8")
     run = subprocess.run([kernels.rhoc(), str(work / f"{name}.rho"), "-o", str(work / f"{name}.so"),
@@ -110,7 +153,7 @@ def prepare(name, work, netlist):
         subprocess.run(["yosys", "-q", "-p",
                         f"read_verilog -sv {rtl}; synth -flatten -top rho_kernel; write_verilog -noattr {design}"],
                        check=True)
-    (work / "prop.sv").write_text(wrapper(name, latency))
+    (work / "prop.sv").write_text(wrapper(name, latency, control))
     (work / "prove.sby").write_text(f"""[options]
 mode bmc
 depth {latency + 6}
@@ -132,15 +175,17 @@ prep -top prop
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("names", nargs="*", default=list(CASES))
+    parser.add_argument("names", nargs="*", default=PARTS)
     parser.add_argument("--netlist", action="store_true", help="prove the synthesised netlist instead of the RTL")
     parser.add_argument("--timeout", type=int, default=None)
+    parser.add_argument("--control", action="store_true",
+                        help="prove a meaning one off instead, which must FAIL")
     parser.add_argument("--work", default=str(ROOT / "build" / "formal"))
     args = parser.parse_args()
     failed = 0
     for name in args.names:
-        work = pathlib.Path(args.work) / (name + ("-netlist" if args.netlist else ""))
-        sby = prepare(name, work, args.netlist)
+        work = pathlib.Path(args.work) / (name + ("-netlist" if args.netlist else "") + ("-control" if args.control else ""))
+        sby = prepare(name, work, args.netlist, args.control)
         t0 = time.time()
         cmd = ["sby", "-f", str(sby)]
         try:
@@ -148,9 +193,9 @@ def main():
             verdict = "PASS" if "DONE (PASS" in run.stdout else "FAIL"
         except subprocess.TimeoutExpired:
             verdict = "TIMEOUT"
-        what = "netlist" if args.netlist else "RTL"
+        what = ("netlist" if args.netlist else "RTL") + (", meaning one off" if args.control else "")
         print(f"{name} ({what}): {verdict} in {time.time() - t0:.0f} s", flush=True)
-        failed += verdict != "PASS"
+        failed += verdict != ("FAIL" if args.control else "PASS")
     sys.exit(1 if failed else 0)
 
 
