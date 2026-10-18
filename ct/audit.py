@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Layer 5 of the spec (§9), static parts.
+
+(a) `rhoc --constant-time` on every kernel, with the tables named public:
+    no division or residue by a non-constant, no transcendental, no `⇒`,
+    and `⌷` only at positions made of `⍳`, constants and the tables.
+(b) The code the compiler produced, read back:
+    - in the LLVM IR, no call to sqrt, exp, log, sin, cos or pow, and every
+      `fdiv` by a constant;
+    - in the machine code, which division and square-root instructions
+      remain (a division by a constant power of two becomes a product;
+      compression's division by q stays a division, measured in (c)).
+
+    python3 ct/audit.py
+"""
+
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from rhodium import kernels  # noqa: E402
+from rhodium.tables import ROWS  # noqa: E402
+
+TRANSCENDENTAL = re.compile(r"call [^@]*@(llvm\.)?(sqrt|exp|exp2|log|log2|log10|sin|cos|pow)\b")
+FDIV = re.compile(r"= fdiv (?:fast )?(?:<\d+ x )?double>? (%[\w.]+|[-\w.]+), (.+)$")
+DIVIDE = re.compile(r"\s(v?div[sp]d|v?sqrt[sp]d)\s")
+
+
+def constant(operand):
+    operand = operand.strip()
+    return bool(re.fullmatch(r"(0x[0-9A-Fa-f]+|-?[0-9.]+(e[-+]?[0-9]+)?|<[^%]*>)", operand))
+
+
+def audit(name):
+    rho, so = kernels.build(name)
+    run = subprocess.run([kernels.rhoc(), str(rho), "-o", str(so.with_suffix(".audit.so")), *kernels.RHOC_FLAGS,
+                          "--constant-time", "--public", ",".join(sorted(ROWS)), "--dump-llvm"],
+                         capture_output=True, text=True)
+    lint = "pass" if run.returncode == 0 else "REFUSED: " + " / ".join(
+        l.strip() for l in run.stderr.splitlines() if l.strip().startswith("line"))
+    ir = run.stdout
+    calls = sorted(set(m.group(2) for m in TRANSCENDENTAL.finditer(ir)))
+    divisors = []
+    for line in ir.splitlines():
+        m = FDIV.search(line.strip())
+        if m:
+            divisors.append(m.group(2))
+    variable = [d for d in divisors if not constant(d)]
+    asm = subprocess.run(["objdump", "-d", "--no-show-raw-insn", str(so)], capture_output=True, text=True).stdout
+    divides = {}
+    for m in DIVIDE.finditer(asm):
+        divides[m.group(1)] = divides.get(m.group(1), 0) + 1
+    ok = lint == "pass" and not calls and not variable
+    return ok, lint, calls, len(divisors), variable, divides
+
+
+def main():
+    failed = 0
+    for name in kernels.catalogue():
+        ok, lint, calls, fdivs, variable, divides = audit(name)
+        machine = ", ".join(f"{k} x{v}" for k, v in sorted(divides.items())) or "none"
+        print(f"{name:18s} lint {lint}; transcendental calls {calls or 'none'}; "
+              f"fdiv {fdivs} (by a variable: {len(variable)}); division in machine code: {machine}")
+        failed += not ok
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
