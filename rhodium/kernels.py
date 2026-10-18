@@ -240,6 +240,12 @@ class Kernel:
         self.lib.rho_kernel_exec_spaces(self._table)
         return out
 
+    def zeroize(self):
+        """rho_kernel_zeroize: overwrite the scratch the kernel keeps and the
+        stack its calls used. Called from here, through ctypes, it reaches
+        the depth the calls ran at."""
+        self.lib.rho_kernel_zeroize()
+
 
 _loaded = {}
 
@@ -248,3 +254,9 @@ def kernel(name):
     if name not in _loaded:
         _loaded[name] = Kernel(name)
     return _loaded[name]
+
+
+def zeroize():
+    """Overwrite what every kernel loaded in this process left behind."""
+    for k in _loaded.values():
+        k.zeroize()

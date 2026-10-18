@@ -19,6 +19,7 @@ import os
 import numpy as np
 
 from . import reference as ref
+from . import kernels
 from .kernels import kernel
 
 Q = 3329
@@ -56,6 +57,9 @@ class RhoCore:
 
     def decompress(self, d, y):
         return kernel(f"decompress_d{d}_k{len(y)}")(Y=y)
+
+    def zeroize(self):
+        kernels.zeroize()
 
 
 class ReferenceCore:
@@ -99,6 +103,9 @@ class ReferenceCore:
 
     def decompress(self, d, y):
         return self._each(lambda p: [ref.decompress(d, c) for c in p], y)
+
+    def zeroize(self):
+        pass
 
 
 CORES = {"rho": RhoCore, "reference": ReferenceCore}
@@ -237,6 +244,11 @@ class MLKEM:
         if not ek_check(self.params, ek):
             raise ValueError("encapsulation key fails the modulus check")
         return self.encaps_internal(ek, os.urandom(32))
+
+    def zeroize(self):
+        """Overwrite what the core's calls left in memory: call it when a key
+        is discarded. Python's own copies of the bytes are not reached."""
+        self.core.zeroize()
 
     def decaps(self, dk, ct):
         k, du, dv = self.k, self.du, self.dv

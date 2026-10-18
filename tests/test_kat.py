@@ -59,6 +59,17 @@ class ACVP(unittest.TestCase):
         self.assertEqual(n, 60)
 
 
+class Zeroize(unittest.TestCase):
+    def test_the_kernels_work_after_zeroize(self):
+        # The scratch stays allocated and is refilled by the next call.
+        g = groups("ML-KEM-encapDecap-FIPS203")[1]
+        kem = MLKEM(g["parameterSet"], "rho")
+        t = g["tests"][0]
+        for _ in range(2):
+            self.assertEqual(kem.encaps_internal(h(t["ek"]), h(t["m"])), (h(t["k"]), h(t["c"])))
+            kem.zeroize()
+
+
 class ACVPOnTheReference(ACVP):
     """The same host on reference.py: the vectors judge the host too."""
 
