@@ -1,12 +1,15 @@
 # Rhodium
 
-**The arithmetic of ML-KEM (FIPS 203), written in ρ.** One source per kernel
-becomes a native kernel (`.so`, C ABI), a JAX module and a SystemVerilog
-circuit; a host does the bytes, the hashes, the sampling and the control
-flow, and calls the kernels for every operation on coefficients mod q =
-3329. The work follows the specification *耐量子暗号の算術核 実装仕様書*
-(2026-10-18) through its first stage, M1–M4, and adds the product host the
-specification leaves open (§6), in Rust.
+**The arithmetic of ML-KEM (FIPS 203) and ML-DSA (FIPS 204), written in ρ.**
+One source per kernel becomes a native kernel (`.so`, C ABI), a JAX module
+and a SystemVerilog circuit; a host does the bytes, the hashes, the sampling
+and the control flow, and calls the kernels for every operation on
+coefficients mod q (3329 for ML-KEM, 8380417 for ML-DSA). The work follows
+the specification *耐量子暗号の算術核 実装仕様書* (2026-10-18) through its
+first stage, M1–M4 (ML-KEM), and its second, M6 (ML-DSA), the latter in
+binary64 rather than the 64-bit integer mode the specification asked ρ for
+(see [ML-DSA](#ml-dsa-fips-204-the-second-stage)); and it adds the product
+host the specification leaves open (§6), in Rust.
 
 The host in Rust (`host/`), constant time and safe to call from any thread:
 
@@ -18,6 +21,13 @@ let (ek, dk) = kem.keygen()?;
 let (key, ct) = kem.encaps(&ek)?;
 assert_eq!(*kem.decaps(&dk, &ct)?, *key);
 kem.zeroize();                                    // overwrite what the kernels left on the stack
+
+use rhodium::{DsaParameterSet, MlDsa};
+
+let dsa = MlDsa::new(DsaParameterSet::MlDsa65)?;  // or MlDsa44, MlDsa87
+let (pk, sk) = dsa.keygen()?;
+let sig = dsa.sign(&sk, b"message", b"context")?; // hedged; sign_deterministic, sign_prehashed
+assert!(dsa.verify(&pk, b"message", &sig, b"context"));
 ```
 
 The host in Python, on which the five layers of checks were run:
@@ -30,6 +40,13 @@ ek, dk = kem.keygen()
 key, ct = kem.encaps(ek)
 assert kem.decaps(dk, ct) == key
 kem.zeroize()                      # overwrite what the kernels left in memory
+
+from rhodium.mldsa import MLDSA
+
+dsa = MLDSA("ML-DSA-65")           # or ML-DSA-44, ML-DSA-87
+pk, sk = dsa.keygen()
+sig = dsa.sign(sk, b"message", b"context")
+assert dsa.verify(pk, b"message", sig, b"context")
 ```
 
 ## What is in it
@@ -39,20 +56,29 @@ kem.zeroize()                      # overwrite what the kernels left in memory
 | `kernels/mlkem.rho` | The functions: the reductions `red_sub`, `fold16`, `barrett`, `red24`; the forward layer `combine`, `butterfly`, `layer`; the inverse `isum`, `ipick`, `ibutterfly`, `ilayer`; the base-case product `bsum`, `bmul` |
 | `rhodium/kernels.py` | Each kernel as those functions plus declarations and calls, per shape; compiled by `rhoc`, called through `rho_kernel_exec_spaces` |
 | `rhodium/tables.py` | The public tables: for each NTT layer its row of ζ (in forward and in inverse order), of partners and of halves; the pair, parity and γ tables |
-| `host/` | The product host, in Rust: the same algorithms on the same kernels, which `build.rs` compiles with the constant-time rules enforced; tests against ACVP, OpenSSL and the Python host's programs and tables, threads at once; `bench` and `dudect` |
+| `kernels/mldsa.rho` | ML-DSA's functions: the reductions `red_sub`, `fold23`, `red46`, `red27`; the NTT's `combine`, `butterfly`, `layer` and inverse `isum`, `ipick`, `ibutterfly`, `ilayer`; `p2r_high`, `p2r_low`; the high and low bits for each γ2; both hints; `centred` |
+| `rhodium/dsa_kernels.py` | ML-DSA's 59 kernels and its tables, as `kernels.py` and `tables.py` are for ML-KEM |
+| `host/` | The product host, in Rust, for both: the same algorithms on the same kernels, which `build.rs` compiles with the constant-time rules enforced; tests against ACVP, OpenSSL and the Python hosts' programs and tables, threads at once; `bench` and `dudect` |
 | `rhodium/mlkem.py` | The verification host, in Python: K-PKE and ML-KEM (Algorithms 13–21), the input checks of 7.2 and 7.3, on a ρ core or on the reference |
-| `rhodium/reference.py` | FIPS 203 transcribed line by line in Python integers: the oracle, sharing nothing with the kernels |
+| `rhodium/mldsa.py` | The verification host for ML-DSA: Algorithms 1–8 of FIPS 204 with pre-hashing, on a ρ core or on the reference |
+| `rhodium/reference.py`, `rhodium/dsa_reference.py` | FIPS 203 and FIPS 204 transcribed line by line in Python integers: the oracles, sharing nothing with the kernels |
 | `tests/` | Layers 1 and 2: every kernel against the reference, the NTT's algebra, NIST's ACVP vectors, OpenSSL |
 | `rhodium/trace.py`, `rhodium/jaxcheck.py`, `check/` | Layer 3: the kernel, the interpreter, fixed point, the circuit (as written and fused) and JAX on every recorded ACVP call |
-| `formal/prove.py`, `check/src/bin/exhaust.rs` | Layer 4: the arithmetic's circuits proved by sby and bitwuzla; `red24` over all 2^24 inputs |
+| `formal/prove.py`, `check/src/bin/exhaust.rs` | Layer 4: the arithmetic's circuits proved by sby and bitwuzla (`--dsa`: ML-DSA's, 64 bits wide); `red24` over all 2^24 inputs |
 | `ct/` | Layer 5: the constant-time lint and code audit, and a dudect-style timing test; `host_audit.py`, the Rust host's division audit |
 | `check/src/bin/synth.rs` | Area and clock of a kernel's circuit on an ECP5 (Yosys, nextpnr) |
-| `vectors/acvp/` | NIST's ACVP vectors for FIPS 203 (provenance and hashes in its README) |
+| `vectors/acvp/` | NIST's ACVP vectors for FIPS 203 and FIPS 204 (provenance and hashes in `vectors/README.md`) |
 
 33 kernels cover the three parameter sets: forward and inverse NTT,
 base-case product, matrix-vector and inner product for k = 2, 3, 4 (and the
 inverse for one polynomial), sums and a difference, and compression and
 decompression for d = 1, 4, 5, 10, 11.
+
+ML-DSA's 59 kernels cover ML-DSA-44, -65 and -87: the 8-layer NTT (also of
+t1·2^13, and of c alone) and its inverse, the pointwise product and the
+matrix-vector product, sums and a difference, Power2Round, the high and low
+bits, both hints, and the norms and the hint count Sign's checks take; the
+Rust host builds the 56 of them its steps call (not LowBits alone).
 
 ## Running it
 
@@ -73,7 +99,7 @@ scripts/layer3.sh
 ```
 
 ```bash
-python3 formal/prove.py red24
+python3 formal/prove.py red24 && python3 formal/prove.py --dsa
 ```
 
 ```bash
@@ -88,7 +114,8 @@ cd host && cargo test --release && target/release/bench && target/release/dudect
 
 Measured on this machine (Intel i7-8550U, 4 cores, Linux 7.0, ρ at
 00f3bb3; the fused circuits at 036a171; the Rust host, and layers 1, 2, 3
-and 5 again, on the reentrant kernels of c84576e), 2026-10-18 and 19. The
+and 5 again, on the reentrant kernels of c84576e; ML-DSA on those kernels,
+its layer 3 with the 64-bit fixed point of 0462503), 2026-10-18 and 19. The
 five layers are those of the spec's §9.
 
 **Layer 1, the mathematics.** Every kernel equals `reference.py` on random
@@ -144,24 +171,21 @@ compiler produced: no call to sqrt, exp, log, sin, cos or pow; every `fdiv` by
 a constant; the only division instructions are compression's division by q
 (`vdivpd`, `vdivsd`). (c) `ct/dudect.py`, a million calls per kernel, fixed
 against random secrets, Welch's t on all calls and below the 50th to 99th
-percentiles: `ntt_k3` 1.93, `intt_k3` 1.00, `matvec_k3` 1.46, `inner_k3` 1.40,
-`compress_d10_k3` 2.25, `compress_d1_k1` 1.42 at most — under 4.5, so no leak
-shows. Again on the reentrant kernels: 0.65, 1.63, 1.63, 1.58, 1.91 and 1.61
-(A/A at most 2.00). `decompress_d10_k3` is not clean: of twelve runs, four
-crossed 4.5 (8.12 at first; on the reentrant kernels −4.69, +6.18 and +4.67,
-the sign changing), the other eight gave at most 3.66, and its seven A/A runs
-stayed under 3.3 (at most 2.47 on the reentrant kernels). Its code has no
-branch, index or division that depends on its input; a difference that changes
-sign suggests the machine (a clock that moves with the data's power, say)
-rather than the code, but the test does not show that. In ML-KEM its input is
-the ciphertext's u, which is public; the decompression that sees a secret (the
-message, d = 1) is not this one. The harness is the third: the first two
-copied each input in just before its call, and an A/A run with them gave |t|
-up to 106 on a 350-cycle kernel — the copy, not the kernel. Now inputs are
-written ahead in batches, as dudect does, and A/A runs stay under 3.3. The CPU
-is an i7-8550U (Kaby Lake R); the kernels' division by q in compression showed
-no dependence here, which says nothing about cores whose divider has an early
-exit (§12, risk 3).
+percentiles: `ntt_k3` 1.54, `intt_k3` 2.04, `matvec_k3` 1.62, `inner_k3` 0.95,
+`compress_d10_k3` 1.11, `compress_d1_k1` 1.66, `decompress_d10_k3` 1.23,
+`add_k3` 0.55 at most, and A/A at most 1.99 — under 4.5, so no leak shows. The
+harness took three tries. The first two copied each input in just before its
+call, and an A/A run with them gave |t| up to 106 on a 350-cycle kernel — the
+copy, not the kernel; inputs are now written ahead in batches, as dudect does.
+The third drew a random value for class 1's cells only (a division the
+compiler put behind a branch on the class), and that alone made class 1's
+calls measure slower afterwards: `decompress_d10_k3` crossed 4.5 in four of
+twelve runs, the sign changing, and an ML-DSA sum (`dsa_add_r4`, no branch in
+its code) gave |t| up to 28, where a C driver of the same kernel showed
+nothing. The preparation now does the same work for both classes, and both
+are clean. The CPU is an i7-8550U (Kaby Lake R); the kernels' division by q
+in compression showed no dependence here, which says nothing about cores
+whose divider has an early exit (§12, risk 3).
 
 **Memory.** `rho_kernel_zeroize`: after one `ntt_k3` call 9,981–9,985
 values in [1, q) lie on the stack below the caller (13 spaces of 768
@@ -178,14 +202,14 @@ the implicit rejection). Constant time: no branch, index or division depends
 on a secret; coefficients are reduced by a masked subtraction and the
 re-encryption check compares every byte and selects the key with `subtle`.
 `ct/host_audit.py` disassembles the host, sha3, keccak, subtle and zeroize
-(73 functions) and finds no division on the secret path (a `%` planted in
+(105 functions, with ML-DSA's) and finds no division on the secret path (a `%` planted in
 the reduction is found in the two functions it is inlined into); `dudect`
-on Decaps-768, 10^5 calls a test: valid against rejected ciphertexts |t|
-1.19 and 2.48 (A/A 1.10), and a fixed key against keys that share its
-matrix seed ρ and differ in every secret 0.68 (A/A 3.02), all under 4.5.
-Against wholly fresh keys it is 58.9 and 26.1, from ρ: Â is sampled by
-rejection, in a time that depends on ρ (about 5,000 of 700,000 cycles),
-which is public and allowed to (§6). The conditional jumps of the
+on Decaps-768, 10^5 calls a test, with the preparation the same for both
+classes: valid against rejected ciphertexts |t| 0.96 (A/A 1.02), and a fixed
+key against keys that share its matrix seed ρ and differ in every secret 1.32
+(A/A 1.91), both under 4.5. Against wholly fresh keys it is 103.5, from ρ: Â
+is sampled by rejection, in a time that depends on ρ (about 8,000 of a million
+cycles), which is public and allowed to (§6). The conditional jumps of the
 functions that unpack and sample secrets test lengths, counters and the
 parameter set only (read off the disassembly). Secrets are overwritten
 when dropped; `MlKem::zeroize` overwrites the kernels' stack.
@@ -276,6 +300,90 @@ is the area half of M5 and is asked for, not the default: pipelining the
 fused stages (the parts a stage computes once, into locals, are where to
 cut) and narrowing the cells remain.
 
+## ML-DSA (FIPS 204), the second stage
+
+The specification's second stage (M6) is ML-DSA, after a 64-bit integer mode
+for ρ (§2, §8): its q = 8380417 makes a product of two coefficients reach
+q^2 < 2^46, and a Barrett reduction of that passes 2^53, where binary64 stops
+being exact. That mode was not built. q = 2^23 - 2^13 + 1, so 2^23 = 8191 (mod
+q), and folding the bits above 2^23 down, times 8191, keeps the residue and
+shrinks the value: `fold23(X)` is exactly X - ⌊X / 2^23⌋·q, and three folds
+take any X < 2^46 under 2^36, 2^27 and then 2q, with no intermediate above X;
+one conditional subtraction finishes (`red46`). ML-DSA's arithmetic is
+therefore in binary64 like ML-KEM's, every value an integer under 2^53, with
+no change to the language (`kernels/mldsa.rho`). Decompose divides by 2γ2 with
+a product and a power-of-two shift (⌊s·M / 2^47⌋, M = 738919104 or 268697856,
+and one comparison correcting it, checked for every r in [0, q)), so no
+division instruction is left in any ML-DSA kernel, where ML-KEM's compression
+keeps one.
+
+**Layer 1.** The kernels equal `dsa_reference.py` (FIPS 204's Algorithms
+6–48 in Python integers) on random inputs and at the extremes, in every shape
+of the NTTs, the products, the sums, the norms and the hints; Power2Round,
+HighBits and LowBits over every coefficient in [0, q), for both γ2. (Layer 3
+holds every kernel, in every shape, to the interpreter.) The transcription passes every ACVP case below, and its NTT inverts
+itself and multiplies as the schoolbook product mod X^256 + 1.
+
+**Layer 2.** The Python host on the ρ core, the same host on the reference,
+and the Rust host each match NIST's ACVP vectors for FIPS 204 byte for byte:
+75 key generations, 360 signatures (deterministic and hedged; the external
+interface pure and pre-hashed over the twelve hash functions, with a
+context; the internal one, from M' or from μ) and 180 verifications, over
+ML-DSA-44, -65 and -87. OpenSSL 3.5.5's ML-DSA agrees with both hosts on 12
+fresh seeds a run: the same keys from ξ, the same deterministic signatures
+and signatures with the same randomness, each side verifying the other's,
+and a flipped bit failing on both.
+
+**Layer 3.** Through the hosts, the 795 ACVP cases of both standards (each
+checked against NIST again) call ML-DSA's kernels 26,561 times; the first 100
+calls of each are kept, 4,988 over the 59 kernels. On every one the compiled
+kernel equals the interpreter in binary64, the interpreter in 64-bit fixed
+point (`Fixed<64, 0>`) equals it, the 64-bit circuit under Verilator, as
+written and fused, equals the fixed-point interpreter, and the jitted JAX
+module equals the kernel (with ML-KEM's 1,872 calls: 64 min).
+
+**Layer 4.** sby with bitwuzla on the 64-bit circuits (`prove.py --dsa`):
+`fold23` is X - ⌊X / 2^23⌋·q for every X < 2^46 (26 s), whence `red46` with
+`red_sub` and the bounds above; `red27`, `red_sub`, `combine`, `isum`,
+`ipick`, Power2Round's two halves, HighBits and LowBits for both γ2, both
+hints for both, and `centred` are proved on the RTL in 1–12 s each and on the
+netlist in 1–42 s; each with its meaning one off fails. `red46` whole, X mod q
+over all of [0, 2^46), did not finish in 30 min, nor `fold23` on the netlist
+in an hour. The proof found the one fault this stage had: the kernels
+compared against halves (`Q1 > 43.5`), right in binary64, but in fixed point
+with no fraction bits a literal rounds to an integer, half away from zero,
+and `Q1 > 44` drops the case Q1 = 44; HighBits, LowBits and both hints were
+wrong in the circuit and the fixed-point interpreter. Every comparison is now
+of integers against an integer.
+
+**Layer 5.** `rhoc --constant-time` with the tables public passes all 59;
+no transcendental, every `fdiv` by a power of two, and no division
+instruction in the machine code. `ct/dudect.py` on the ten kernels that see
+secrets (s1 and t0 through both NTTs and the pointwise product, the mask y
+through the matrix product, w through HighBits, the low bits' norm and the
+hint, z's norm, Power2Round, a sum), a million calls each: |t| at most 2.47,
+A/A at most 2.15. `ct/host_audit.py` finds no division on the Rust host's
+secret path (105 functions, ML-DSA's with ML-KEM's). What takes a variable
+time does so as FIPS 204 has it: Sign repeats until a candidate passes its
+checks, and the rejection sampling is of Â (public ρ), of s1 and s2 (the
+secret ρ', whose rejected bytes are discarded) and of SampleInBall (c̃). A
+timing test of Sign as a whole is therefore not one of fixed against random
+secrets, and was not run.
+
+**Speed** (`host/target/release/bench`, best of three runs; on battery, the
+CPU at the `powersave` governor's 0.8 GHz, where ML-KEM-768's Encaps takes
+394 us against 254 above; OpenSSL 3.5.5 measured alongside):
+
+| | KeyGen | Sign (best; the runs' medians) | Verify |
+|---|---|---|---|
+| ML-DSA-44, Rust host | 312 us | 1,502; 2,154–2,383 us | 383 us |
+| ML-DSA-65, Rust host | 529 us | 2,618; 3,782–4,374 us | 604 us |
+| ML-DSA-87, Rust host | 737 us | 2,674; 4,019–4,511 us | 910 us |
+| ML-DSA-44 / -65 / -87, OpenSSL | 204 / 355 / 502 us | 1,135 / 1,839 / 2,101 us | 226 / 343 / 540 us |
+
+1.3 to 1.8 times OpenSSL's, where ML-KEM is six: ML-DSA's time goes mostly
+to SHAKE (Â, the mask, the hashes), which both do alike.
+
 ## Where it departs from the specification
 
 - **Tables are passed one layer's row at a time** (`ZETA0` … `ZETA6`, and the
@@ -313,13 +421,24 @@ cut) and narrowing the cells remain.
   layers; a row stretched over rows ran one cell at a time; fusion copied a
   fold into a reader that named it twice; the circuit and JAX emitters
   read `ind` of a comparison as the mask's indicator, wrong where a zero
-  passes — found by the formal proof of the butterfly; and, found by the
-  Rust host, a kernel was not reentrant and gave fused intermediates stack
-  they never use.
+  passes — found by the formal proof of the butterfly; found by the Rust
+  host, a kernel was not reentrant and gave fused intermediates stack they
+  never use; and, found by ML-DSA's layer 3, no 64-bit fixed format could be
+  instantiated (its range's ends overflowed an i64).
 - **The product host is Rust**, of the two §6 leaves open, as the one more
   easily shipped; SPARK's proofs of information flow are not had. Its
   kernels are loaded at run time from the directory `build.rs` compiled
   them into (`Kernels::load` takes another), not linked in: every kernel
   exports the same symbols.
+- **ML-DSA is in binary64**, not in the 64-bit integer mode §2 and §8 put
+  before it: the folds of `red46` keep every value of its arithmetic an
+  integer under 2^53 (see above). The mode would still be what a 64-bit
+  prime field needs.
+- **Â goes to the matrix-vector kernel a column at a time** (and v̂ an entry
+  at a time): written as one k x l x 256 product and a fold, ML-DSA-87's
+  kernel made 112 KB of products, which ρ keeps between calls, and it would
+  not have been reentrant.
+- **ML-DSA's layer 3 runs on a sample**: the first 100 calls of each kernel
+  of the 26,561 the vectors make, where ML-KEM's runs on all of them.
 - **No CI server.** This repository has no remote; `scripts/check.sh` is what
   CI would run.
