@@ -1,0 +1,111 @@
+/*
+ * The arithmetic of ML-DSA (FIPS 204) over R_q = Z_8380417[X]/(X^256 + 1).
+ *
+ * Definitions only: every kernel is these functions plus a block of
+ * declarations and calls, generated per shape by rhodium/dsa_kernels.py.
+ *
+ * In binary64, as ML-KEM's: the specification (§2) asked for a 64-bit
+ * integer mode, since a product of two coefficients is under q^2 < 2^46 and
+ * a Barrett reduction of it passes 2^53. None is taken here. q = 2^23 -
+ * 2^13 + 1, so 2^23 = 8191 (mod q): folding the bits above 2^23 down,
+ * times 8191, keeps the residue and shrinks the value, and three folds take
+ * any X < 2^46 under 2q with no intermediate above 2^46. Every value below
+ * is an integer under 2^53, so binary64 holds it exactly (bounds per line).
+ *
+ * Rules this file keeps (checked by `rhoc --constant-time`):
+ *   - no `/` or `|` by anything but a constant, and every such constant a
+ *     power of two: no division is left in the machine code;
+ *   - a `⌷` index is built from `⍳` and the public tables only;
+ *   - no `⇒`: the number of sweeps never depends on the data.
+ */
+
+/* [0, 2q) → [0, q). */
+red_sub:{ X (X - (8380417.0 × (ind (X >= 8380417.0)))) }
+
+/* 2^23 = 8191 (mod q). [0, 2^46) → [0, 2^36 + 2^23); [0, 2^27) → under
+   2^23 + 16 x 8191 < 2q. Largest intermediate: X itself. */
+fold23:{ X (((⌊(X / 8388608.0)) × 8191.0) + (X - ((⌊(X / 8388608.0)) × 8388608.0))) }
+
+/* [0, 2^46) → [0, q): under 2^36 + 2^23, under 2^27, under 2q, then q. */
+red46:{ X (red_sub (fold23 (fold23 (fold23 X)))) }
+
+/* [0, 2^27) → [0, q): a sum of up to seven residues. */
+red27:{ X (red_sub (fold23 X)) }
+
+/* Algorithm 41's butterfly once T = ζ·w' mod q is known: the lower half
+   (U = 0) takes w + T, the upper (U = 1) w' - T, each from [0, 2q). */
+combine:{ F FP T U (red_sub (((ind (U < 1.0)) × (F + T)) + ((ind (U > 0.0)) × ((FP - T) + 8380417.0)))) }
+
+/* The butterfly at one cell, given its partner FP, its twiddle Z and its
+   half U: ζ times the upper value, under q^2 < 2^46, reduced by red46. */
+butterfly:{ F FP Z U (combine F FP (red46 (Z × (((ind (U > 0.0)) × F) + ((ind (U < 1.0)) × FP)))) U) }
+
+/* One layer of the forward NTT over the rows of F (rows × 256). Z, P, U:
+   1 × 256, the layer's rows of ZETA, PARTNER, UPPER, stretched over the
+   rows. The partner is read by ⌷ at a position built from ⍳ and P. */
+layer:{ F Z P U
+    ((((⍳0 F) × 256.0) + P) ⌷ F) → FP
+    (butterfly F FP Z U) → =
+}
+
+/* Algorithm 42's sum and difference: the lower half w + w', the upper
+   w' - w (upper minus lower), each mod q. */
+isum:{ F FP U (red_sub (((ind (U < 1.0)) × (F + FP)) + ((ind (U > 0.0)) × ((F - FP) + 8380417.0)))) }
+
+/* The lower half keeps R; the upper takes ZR = ζ·R mod q. */
+ipick:{ R ZR U (((ind (U < 1.0)) × R) + ((ind (U > 0.0)) × ZR)) }
+
+/* The butterfly of Algorithm 42: the lower w + w', the upper
+   -ζ·(w - w') = ζ·(w' - w), with ζ = IZETA's entry. */
+ibutterfly:{ F FP Z U
+    (isum F FP U) → R
+    (ipick R (red46 (Z × R)) U) → =
+}
+
+/* One layer of the inverse NTT. */
+ilayer:{ F Z P U
+    ((((⍳0 F) × 256.0) + P) ⌷ F) → FP
+    (ibutterfly F FP Z U) → =
+}
+
+/* Algorithm 35 on r ∈ [0, q): r1 = ⌊(r + 4095) / 8192⌋ and r0 = r - 8192 r1,
+   in (-4096, 4096]. */
+p2r_high:{ R (⌊((R + 4095.0) / 8192.0)) }
+p2r_low:{ R (R - ((⌊((R + 4095.0) / 8192.0)) × 8192.0)) }
+
+/* Algorithm 36 on r ∈ [0, q) for 2γ2 = 190464 (ML-DSA-44): with
+   s = r + γ2 - 1, q1 = ⌊s / 2γ2⌋ by a product and a shift: M = ⌊2^47 /
+   2γ2⌋ = 738919104, s·M < 6.3 x 10^15 < 2^53 is exact, ⌊s·M / 2^47⌋ is
+   q1 or one short, and one comparison corrects it (checked for every r).
+   q1 = 44 is the case r - r0 = q - 1 of the standard: r1 = 0 there, and
+   r0 one less. */
+quot_88:{ R
+    (⌊(((R + 95231.0) × 738919104.0) / 140737488355328.0)) → Q0
+    (Q0 + (ind (((R + 95231.0) - (Q0 × 190464.0)) >= 190464.0))) → =
+}
+high_88:{ R
+    (quot_88 R) → Q1
+    (Q1 - (44.0 × (ind (Q1 > 43.5)))) → =
+}
+low_88:{ R
+    (quot_88 R) → Q1
+    ((R - (Q1 × 190464.0)) - (ind (Q1 > 43.5))) → =
+}
+
+/* The same for 2γ2 = 523776 (ML-DSA-65 and -87): M = ⌊2^47 / 523776⌋ =
+   268697856, s·M < 2.4 x 10^15, m = 16. */
+quot_32:{ R
+    (⌊(((R + 261887.0) × 268697856.0) / 140737488355328.0)) → Q0
+    (Q0 + (ind (((R + 261887.0) - (Q0 × 523776.0)) >= 523776.0))) → =
+}
+high_32:{ R
+    (quot_32 R) → Q1
+    (Q1 - (16.0 × (ind (Q1 > 15.5)))) → =
+}
+low_32:{ R
+    (quot_32 R) → Q1
+    ((R - (Q1 × 523776.0)) - (ind (Q1 > 15.5))) → =
+}
+
+/* |x mod± q| for x ∈ [0, q): the distance to the nearer multiple of q. */
+centred:{ X (abs (X - (8380417.0 × (ind (X > 4190208.0))))) }

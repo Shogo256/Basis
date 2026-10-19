@@ -179,11 +179,14 @@ def _stamp():
     return f"{path}:{st.st_size}:{st.st_mtime_ns}"
 
 
-def build(name, extra=()):
+def build(name, extra=(), text=None):
     """Write the kernel's source and compile it; returns (rho path, so path).
     The .so is named for a hash of the source, the flags and the compiler, so
-    a change makes a new file and dlopen never returns a stale one."""
-    text = source(name)
+    a change makes a new file and dlopen never returns a stale one. `text`
+    is the source of a kernel of another family (dsa_kernels.py); by
+    default it is this module's."""
+    if text is None:
+        text = source(name)
     flags = RHOC_FLAGS + list(extra)
     key = hashlib.sha256("\0".join([text, " ".join(flags), _stamp()]).encode()).hexdigest()[:16]
     BUILD.mkdir(parents=True, exist_ok=True)
@@ -202,9 +205,10 @@ class Kernel:
     """One compiled kernel. Call it with its data inputs by name; the tables
     are bound once, here. Returns OUTPUT, shaped."""
 
-    def __init__(self, name):
+    def __init__(self, name, text=None, rows=None):
         self.name = name
-        self.rho, self.so = build(name)
+        self.rho, self.so = build(name, text=text)
+        rows = ROWS if rows is None else rows
         self.lib = ctypes.CDLL(str(self.so))
         self.lib.rho_kernel_metadata.restype = ctypes.c_char_p
         self.lib.rho_kernel_exec_spaces.argtypes = [ctypes.c_void_p]
@@ -220,8 +224,8 @@ class Kernel:
         for i, (name, shape, role) in enumerate(self.spaces):
             if name == "OUTPUT":
                 self._out = i
-            elif role == "input" and name in ROWS:
-                buf = np.ascontiguousarray(ROWS[name], dtype=np.float64)
+            elif role == "input" and name in rows:
+                buf = np.ascontiguousarray(rows[name], dtype=np.float64)
                 self._tables.append(buf)
                 self._table[i] = buf.ctypes.data
             elif role == "input":
