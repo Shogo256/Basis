@@ -229,38 +229,43 @@ given; now 222 KB). A test runs ACVP cases on eight threads at once.
 
 | What | Measured | §10 design value |
 |---|---|---|
-| `ntt_k3`, one thread, at the C ABI | 31.7 us (best of 20 x 200) | start under 50 us, aim for 20 us |
-| `intt_k3` / `matvec_k3` / `inner_k3` | 29.8 / 76.9 / 25.0 us | — |
+| `ntt_k3`, one thread, at the C ABI | 23.8 us (best of 20 x 200; 31.7 before ρ gathered a vector at a time) | start under 50 us, aim for 20 us |
+| `intt_k3` / `matvec_k3` / `inner_k3` | 22.0 / 68.2 / 21.6 us (29.8 / 76.9 / 25.0 before) | — |
 | `compress_d10_k3` / `decompress_d10_k3` | 0.9 / 0.6 us | — |
 | ML-KEM-768 Encaps, Python host | 0.93 ms best, 1.02 ms median of 300 | under 1 ms |
 | ML-KEM-768 KeyGen / Decaps | 0.67 / 1.07 ms best (0.72 / 1.17 median) | — |
 | ML-KEM-512 KeyGen / Encaps / Decaps | 0.44 / 0.67 / 0.80 ms best | — |
 | ML-KEM-1024 KeyGen / Encaps / Decaps | 0.90 / 1.18 / 1.35 ms best | — |
-| ML-KEM-768 Encaps, Rust host | 254 us best (a run's best: 254–304 us) | under 1 ms |
-| ML-KEM-768 KeyGen / Decaps, Rust host | 211 / 332 us best | — |
-| ML-KEM-512 KeyGen / Encaps / Decaps, Rust host | 98 / 133 / 194 us best | — |
-| ML-KEM-1024 KeyGen / Encaps / Decaps, Rust host | 282 / 339 / 449 us best | — |
-| Encaps-768, Rust host, 1 / 2 / 4 / 8 threads | 3,421 / 6,255 / 9,789 / 10,240 calls/s | — |
-| OpenSSL 3.5.5, ML-KEM-768 KeyGen / Encaps / Decaps | 60–71 / 40–44 / 63–67 us | — |
+| ML-KEM-768 Encaps, Rust host | 218 us best (a run's best: 218–252 us; 254 before) | under 1 ms |
+| ML-KEM-768 KeyGen / Decaps, Rust host | 172 / 287 us best | — |
+| ML-KEM-512 KeyGen / Encaps / Decaps, Rust host | 91 / 123 / 180 us best | — |
+| ML-KEM-1024 KeyGen / Encaps / Decaps, Rust host | 261 / 315 / 403 us best | — |
+| Encaps-768, Rust host, 1 / 2 / 4 / 8 threads | 4,326 / 7,947 / 12,295 / 15,274 calls/s | — |
+| OpenSSL 3.5.5, ML-KEM-768 KeyGen / Encaps / Decaps | 57 / 35 / 54 us | — |
 
 `ntt_k3` meets the starting value and misses the aim. Of its 14 sweeps
 (`rhoc build/ntt_k3.rho --explain` lists them), the seven that read a partner
-by `⌷` run one cell at a time (about 2.3 us each, half the transform); a vector gather in ρ's compiler is the remedy §12
-(risk 6) names, and was not done. The first kernels took 64 us at the ABI
+by `⌷` ran one cell at a time, half the transform; ρ now runs a gather a
+vector at a time (the remedy §12, risk 6, names), each lane loading its own
+cell, and every sweep is vector: 31.7 to 23.8 us, the inverse 29.8 to 22.0,
+bit for bit the same through layers 1–3. The four loads a vector still
+takes one by one, with no AVX-512 on this machine to gather them. The first kernels took 64 us at the ABI
 (137 sweeps); writing the reductions so that they fuse, passing the table
 rows as inputs, and ρ's vector path for a row stretched over rows brought it
 to 31.7. The first host took 5.2 ms per Encaps, mostly in a key check done
 on Python bit lists and in sampling the matrix one entry at a time.
 
 The Rust host's numbers are the best of four runs of
-`host/target/release/bench` (20 x 200 calls each); the machine's other work
-moves a run's best by about a tenth. It is 3.7 times the Python host and a
-sixth of OpenSSL, whose arithmetic is hand-written in integers: the kernels
-are 177 us of Encaps-768's 254 (its eleven calls, each measured at the C ABI),
-so the host is no longer what is slow. Re-measured on the reentrant kernels,
+`host/target/release/bench` (20 x 200 calls each), on the charger, with
+OpenSSL's (`openssl speed -seconds 3`, the better of two) measured
+alongside; the machine's other work moves a run's best by about a tenth.
+The Python host's rows are from before the vector gather. The Rust host is a
+sixth of OpenSSL, whose arithmetic is hand-written in integers: before the
+gather, the kernels were 177 us of Encaps-768's 254 (its eleven calls, each
+measured at the C ABI), so the host is not what is slow. Re-measured on the reentrant kernels,
 the kernels take what they took (`ntt_k3` 31.3 and 32.4, `matvec_k3` 76.1 and
 79.8 us in two runs, against 31.7 and 76.9). Encaps on four threads at once
-gives 2.9 times one thread's calls, on four cores.
+gives 2.8 times one thread's calls, on four cores.
 
 **Circuits on an ECP5-85k** (`--fixed 32.0`, Yosys 0.67 and nextpnr 0.11 out
 of context; before the stage pipelining of M5; `check/src/bin/synth.rs`):
@@ -374,19 +379,21 @@ secret ρ', whose rejected bytes are discarded) and of SampleInBall (c̃). A
 timing test of Sign as a whole is therefore not one of fixed against random
 secrets, and was not run.
 
-**Speed** (`host/target/release/bench`, best of three runs; on battery, the
-CPU at the `powersave` governor's 0.8 GHz, where ML-KEM-768's Encaps takes
-394 us against 254 above; OpenSSL 3.5.5 measured alongside):
+**Speed** (`host/target/release/bench`, best of four runs, on the charger
+and with the vector gather, as for ML-KEM above; OpenSSL 3.5.5 measured
+alongside, the better of two `openssl speed` runs):
 
 | | KeyGen | Sign (best; the runs' medians) | Verify |
 |---|---|---|---|
-| ML-DSA-44, Rust host | 312 us | 1,502; 2,154–2,383 us | 383 us |
-| ML-DSA-65, Rust host | 529 us | 2,618; 3,782–4,374 us | 604 us |
-| ML-DSA-87, Rust host | 737 us | 2,674; 4,019–4,511 us | 910 us |
-| ML-DSA-44 / -65 / -87, OpenSSL | 204 / 355 / 502 us | 1,135 / 1,839 / 2,101 us | 226 / 343 / 540 us |
+| ML-DSA-44, Rust host | 176 us | 860; 1,198–1,428 us | 217 us |
+| ML-DSA-65, Rust host | 294 us | 1,398; 1,870–2,389 us | 344 us |
+| ML-DSA-87, Rust host | 504 us | 1,995; 2,595–2,765 us | 560 us |
+| ML-DSA-44 / -65 / -87, OpenSSL | 131 / 227 / 331 us | 729 / 1,182 / 1,412 us | 145 / 225 / 350 us |
 
-1.3 to 1.8 times OpenSSL's, where ML-KEM is six: ML-DSA's time goes mostly
-to SHAKE (Â, the mask, the hashes), which both do alike.
+1.2 to 1.6 times OpenSSL's, where ML-KEM is six: ML-DSA's time goes mostly
+to SHAKE (Â, the mask, the hashes), which both do alike. (On battery, at
+the `powersave` governor's 0.8 GHz and before the gather, the Rust host took
+1.3 to 1.8 times OpenSSL's, which ran alongside it.)
 
 ## Proofs in Lean and Rocq (M7, begun)
 
