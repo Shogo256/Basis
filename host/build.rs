@@ -37,7 +37,10 @@ fn rhoc(manifest: &Path) -> PathBuf {
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    // Afresh every time: a kernel dropped from the catalogue must not be
+    // left behind for Kernels::load to find.
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("kernels");
+    let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
     let definitions_path = manifest.join("../kernels/mlkem.rho");
     let definitions = std::fs::read_to_string(&definitions_path).unwrap();

@@ -15,8 +15,8 @@ fn hex(v: &serde_json::Value) -> Vec<u8> {
 fn every_kernel_is_reentrant() {
     let kernels = Kernels::bundled().unwrap();
     let names: Vec<&str> = kernels.names().collect();
-    // ML-KEM's 30 and ML-DSA's 57.
-    assert_eq!(names.len(), 87);
+    // ML-KEM's 30 and ML-DSA's 56.
+    assert_eq!(names.len(), 86);
     for name in names {
         assert!(kernels.get(name).reentrant(), "{name}");
     }

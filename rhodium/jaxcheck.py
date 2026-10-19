@@ -15,13 +15,13 @@ import sys
 
 import numpy as np
 
-from . import kernels
+from . import dsa_kernels, kernels
 
 
 def emit(name, out_dir):
     out_dir = pathlib.Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    rho, _ = kernels.build(name)
+    rho, _ = (dsa_kernels if name.startswith("dsa_") else kernels).build(name)
     module = out_dir / f"{name}_jax.py"
     run = subprocess.run([kernels.rhoc(), str(rho), "-o", str(out_dir / f"{name}.so"),
                           *kernels.RHOC_FLAGS, "--emit-jax", str(module)], capture_output=True, text=True)

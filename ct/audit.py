@@ -11,6 +11,10 @@
       remain (a division by a constant power of two becomes a product;
       compression's division by q stays a division, measured in (c)).
 
+ML-DSA's kernels (`dsa_`) are held to more: every constant they divide by
+is a power of two (Decompose's quotient is a product and a shift), so no
+division instruction may remain at all.
+
     python3 ct/audit.py
 """
 
@@ -22,7 +26,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from rhodium import kernels  # noqa: E402
+from rhodium import dsa_kernels, kernels  # noqa: E402
 from rhodium.tables import ROWS  # noqa: E402
 
 TRANSCENDENTAL = re.compile(r"call [^@]*@(llvm\.)?(sqrt|exp|exp2|log|log2|log10|sin|cos|pow)\b")
@@ -36,9 +40,11 @@ def constant(operand):
 
 
 def audit(name):
-    rho, so = kernels.build(name)
+    dsa = name.startswith("dsa_")
+    rho, so = (dsa_kernels if dsa else kernels).build(name)
+    public = dsa_kernels.ROWS if dsa else ROWS
     run = subprocess.run([kernels.rhoc(), str(rho), "-o", str(so.with_suffix(".audit.so")), *kernels.RHOC_FLAGS,
-                          "--constant-time", "--public", ",".join(sorted(ROWS)), "--dump-llvm"],
+                          "--constant-time", "--public", ",".join(sorted(public)), "--dump-llvm"],
                          capture_output=True, text=True)
     lint = "pass" if run.returncode == 0 else "REFUSED: " + " / ".join(
         l.strip() for l in run.stderr.splitlines() if l.strip().startswith("line"))
@@ -54,16 +60,16 @@ def audit(name):
     divides = {}
     for m in DIVIDE.finditer(asm):
         divides[m.group(1)] = divides.get(m.group(1), 0) + 1
-    ok = lint == "pass" and not calls and not variable
+    ok = lint == "pass" and not calls and not variable and not (dsa and divides)
     return ok, lint, calls, len(divisors), variable, divides
 
 
 def main():
     failed = 0
-    for name in kernels.catalogue():
+    for name in list(kernels.catalogue()) + list(dsa_kernels.catalogue()):
         ok, lint, calls, fdivs, variable, divides = audit(name)
         machine = ", ".join(f"{k} x{v}" for k, v in sorted(divides.items())) or "none"
-        print(f"{name:18s} lint {lint}; transcendental calls {calls or 'none'}; "
+        print(f"{name:22s} lint {lint}; transcendental calls {calls or 'none'}; "
               f"fdiv {fdivs} (by a variable: {len(variable)}); division in machine code: {machine}")
         failed += not ok
     sys.exit(1 if failed else 0)

@@ -20,7 +20,6 @@ import numpy as np
 
 from . import dsa_kernels
 from . import dsa_reference as ref
-from .dsa_kernels import kernel
 
 Q = ref.Q
 N = ref.N
@@ -32,52 +31,54 @@ PARAMS = ref.PARAMS
 class RhoCore:
     name = "rho"
 
-    def __init__(self, params):
+    def __init__(self, params, kernel=None):
         self.k, self.l, self.g = dsa_kernels.SHAPES[params]
+        # How a kernel is called: the compiled one, or one that records.
+        self.kernel = kernel or dsa_kernels.kernel
 
     def ntt(self, f):
-        return kernel(f"dsa_ntt_r{len(f)}")(F=f)
+        return self.kernel(f"dsa_ntt_r{len(f)}")(F=f)
 
     def ntt_t1(self, t):
-        return kernel(f"dsa_ntt13_r{len(t)}")(T=t)
+        return self.kernel(f"dsa_ntt13_r{len(t)}")(T=t)
 
     def intt(self, f):
-        return kernel(f"dsa_intt_r{len(f)}")(F=f)
+        return self.kernel(f"dsa_intt_r{len(f)}")(F=f)
 
     def pmul(self, c, s):
-        return kernel(f"dsa_pmul_r{len(s)}")(C=c, S=s)
+        return self.kernel(f"dsa_pmul_r{len(s)}")(C=c, S=s)
 
     def matvec(self, a, v):
         inputs = {f"A{j}": a[:, j, :] for j in range(len(v))}
         inputs.update({f"V{j}": v[j:j + 1] for j in range(len(v))})
-        return kernel(f"dsa_matvec_k{len(a)}_l{len(v)}")(**inputs)
+        return self.kernel(f"dsa_matvec_k{len(a)}_l{len(v)}")(**inputs)
 
     def add(self, a, b):
-        return kernel(f"dsa_add_r{len(a)}")(A=a, B=b)
+        return self.kernel(f"dsa_add_r{len(a)}")(A=a, B=b)
 
     def sub(self, a, b):
-        return kernel(f"dsa_sub_r{len(a)}")(A=a, B=b)
+        return self.kernel(f"dsa_sub_r{len(a)}")(A=a, B=b)
 
     def power2round(self, t):
-        return kernel(f"dsa_p2rhigh_r{len(t)}")(R=t), kernel(f"dsa_p2rlow_r{len(t)}")(R=t)
+        return self.kernel(f"dsa_p2rhigh_r{len(t)}")(R=t), self.kernel(f"dsa_p2rlow_r{len(t)}")(R=t)
 
     def high(self, w):
-        return kernel(f"dsa_high{self.g}_r{len(w)}")(R=w)
+        return self.kernel(f"dsa_high{self.g}_r{len(w)}")(R=w)
 
     def lownorm(self, w):
-        return int(kernel(f"dsa_lownorm{self.g}_r{len(w)}")(R=w)[0])
+        return int(self.kernel(f"dsa_lownorm{self.g}_r{len(w)}")(R=w)[0])
 
     def makehint(self, w, c):
-        return kernel(f"dsa_makehint{self.g}_r{len(w)}")(W=w, C=c)
+        return self.kernel(f"dsa_makehint{self.g}_r{len(w)}")(W=w, C=c)
 
     def usehint(self, h, r):
-        return kernel(f"dsa_usehint{self.g}_r{len(r)}")(H=h, R=r)
+        return self.kernel(f"dsa_usehint{self.g}_r{len(r)}")(H=h, R=r)
 
     def norm(self, x):
-        return int(kernel(f"dsa_norm_r{len(x)}")(X=x)[0])
+        return int(self.kernel(f"dsa_norm_r{len(x)}")(X=x)[0])
 
     def count(self, h):
-        return int(kernel(f"dsa_count_r{len(h)}")(H=h)[0])
+        return int(self.kernel(f"dsa_count_r{len(h)}")(H=h)[0])
 
     def zeroize(self):
         dsa_kernels.zeroize()

@@ -241,8 +241,11 @@ pub fn dsa_catalogue() -> Vec<(String, Vec<String>)> {
         }
     };
     for (k, l, g) in DSA_SHAPES {
+        // c is the one polynomial alone, and only ever taken forward.
         for r in [1, k, l] {
             put(format!("dsa_ntt_r{r}"), dsa_ntt(r, false));
+        }
+        for r in [k, l] {
             put(format!("dsa_intt_r{r}"), dsa_intt(r));
         }
         for r in [k, l] {

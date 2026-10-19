@@ -11,6 +11,12 @@ NAME.json lists the input spaces in the kernel's order, with their cells,
 which of them are tables (their values stored once, in the JSON), and how
 many calls were recorded; NAME.bin holds, per call, the data inputs in that
 order and then OUTPUT, as little-endian doubles.
+
+ML-DSA's vectors (FIPS 204) are run the same way, through the ML-DSA host
+on the ρ core, every case checked against NIST. Signing makes far more
+calls than ML-KEM (a round of a dozen kernels, four or five rounds a
+signature), so for ML-DSA's kernels (`dsa_`) the first DSA_CALLS calls of
+each are kept.
 """
 
 import json
@@ -19,24 +25,37 @@ import sys
 
 import numpy as np
 
-from . import kernels
+from . import dsa_kernels, kernels, mldsa
 from .mlkem import MLKEM, RhoCore
 from .tables import ROWS
+
+DSA_CALLS = 100
+
+
+def _family(name):
+    """(the kernel loader, the tables) of ML-KEM or of ML-DSA."""
+    if name.startswith("dsa_"):
+        return dsa_kernels.kernel, dsa_kernels.ROWS
+    return kernels.kernel, ROWS
 
 
 class Recorder:
     def __init__(self):
         self.calls = {}
+        self.made = {}
 
     def kernel(self, name):
-        real = kernels.kernel(name)
+        real = _family(name)[0](name)
         recorder = self
+        keep = DSA_CALLS if name.startswith("dsa_") else None
 
         class Recording:
             def __call__(self, **given):
                 out = real(**given)
-                recorder.calls.setdefault(name, []).append(
-                    ({n: np.ascontiguousarray(v, dtype=np.float64).copy() for n, v in given.items()}, out.copy()))
+                recorder.made[name] = recorder.made.get(name, 0) + 1
+                calls = recorder.calls.setdefault(name, [])
+                if keep is None or len(calls) < keep:
+                    calls.append(({n: np.ascontiguousarray(v, dtype=np.float64).copy() for n, v in given.items()}, out.copy()))
                 return out
 
         return Recording()
@@ -45,7 +64,8 @@ class Recorder:
         directory = pathlib.Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         for name, calls in sorted(self.calls.items()):
-            k = kernels.kernel(name)
+            load, ROWS = _family(name)
+            k = load(name)
             spaces = [(n, int(np.prod(shape))) for n, shape, role in k.spaces if role == "input"]
             index = {
                 "kernel": name,
@@ -126,10 +146,51 @@ def record_acvp(directory):
         bm = recorder.kernel(f"basemul_k{k}")
         for a, b in zip(outs, outs[1:]):
             bm(A=a, B=b)
+    checked += record_dsa(recorder)
     recorder.write(directory)
-    return checked, {name: len(c) for name, c in recorder.calls.items()}
+    return checked, {name: len(c) for name, c in recorder.calls.items()}, recorder.made
+
+
+def record_dsa(recorder):
+    """Every ML-DSA ACVP case through the ML-DSA host on a recording core,
+    each checked against NIST."""
+    from tests.acvp import groups, h
+    from tests.test_dsa_reference import message_of
+
+    def dsa(params):
+        return mldsa.MLDSA(params, mldsa.RhoCore(params, recorder.kernel))
+
+    checked = 0
+    for g in groups("ML-DSA-keyGen-FIPS204"):
+        d = dsa(g["parameterSet"])
+        for t in g["tests"]:
+            assert d.keygen_internal(h(t["seed"])) == (h(t["pk"]), h(t["sk"]))
+            checked += 1
+    for g in groups("ML-DSA-sigGen-FIPS204"):
+        d = dsa(g["parameterSet"])
+        for t in g["tests"]:
+            m_prime, mu = message_of(g, t)
+            rnd = bytes(32) if g["deterministic"] else h(t["rnd"])
+            assert d.sign_internal(h(t["sk"]), m_prime, rnd, mu) == h(t["signature"])
+            checked += 1
+    for g in groups("ML-DSA-sigVer-FIPS204"):
+        d = dsa(g["parameterSet"])
+        for t in g["tests"]:
+            m_prime, mu = message_of(g, t)
+            assert d.verify_internal(h(t["pk"]), m_prime, h(t["signature"]), mu) == t["testPassed"]
+            checked += 1
+    # LowBits alone is no step of ML-DSA (Sign takes its norm); give it the
+    # values the norm kernels saw.
+    for name, calls in list(recorder.calls.items()):
+        if name.startswith("dsa_lownorm"):
+            low = recorder.kernel(name.replace("lownorm", "low"))
+            for given, _ in calls:
+                low(**given)
+    return checked
 
 
 if __name__ == "__main__":
-    checked, counts = record_acvp(sys.argv[1] if len(sys.argv) > 1 else "build/trace")
-    print(f"{checked} ACVP cases matched; calls recorded: {counts}")
+    checked, counts, made = record_acvp(sys.argv[1] if len(sys.argv) > 1 else "build/trace")
+    dsa_made = sum(n for name, n in made.items() if name.startswith("dsa_"))
+    print(f"{checked} ACVP cases matched; ML-DSA's kernels were called {dsa_made} times, "
+          f"the first {DSA_CALLS} of each kept; calls recorded: {counts}")

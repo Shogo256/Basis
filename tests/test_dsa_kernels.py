@@ -29,6 +29,8 @@ class Arithmetic(unittest.TestCase):
             f[0, :4] = [0, 1, Q - 1, Q - 2]
             got = run(f"dsa_ntt_r{r}", F=f)
             self.assertEqual(got.tolist(), [ref.ntt([int(x) for x in p]) for p in f])
+            if r == 1:
+                continue  # c, the one polynomial alone, is only taken forward
             back = run(f"dsa_intt_r{r}", F=got)
             self.assertEqual(back.tolist(), f.tolist())
             self.assertEqual(run(f"dsa_intt_r{r}", F=f).tolist(), [ref.ntt_inv([int(x) for x in p]) for p in f])

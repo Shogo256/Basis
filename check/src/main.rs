@@ -5,12 +5,14 @@
 //!
 //! - the compiled kernel's output, as the host received it, against the
 //!   reference interpreter in binary64;
-//! - the interpreter in 32-bit fixed point (`Fixed<32, 0>`, what the circuit
-//!   computes) against the interpreter in binary64: every value is an
-//!   integer under 2^29, so both must give the same integers;
-//! - with `--circuit DIR`, the circuit (`--fixed 32.0`, built once by
-//!   Verilator) against the fixed-point interpreter; with `--fuse`, the
-//!   circuit with its intermediates fused into their readers' stages.
+//! - the interpreter in fixed point (`Fixed<32, 0>` for ML-KEM, whose
+//!   values are integers under 2^29; `Fixed<64, 0>` for ML-DSA, a `dsa_`
+//!   kernel, whose products reach 2^46) against the interpreter in
+//!   binary64: both must give the same integers;
+//! - with `--circuit DIR`, the circuit at that width (`--fixed 32.0` or
+//!   `64.0`, built once by Verilator) against the fixed-point interpreter;
+//!   with `--fuse`, the circuit with its intermediates fused into their
+//!   readers' stages.
 //!
 //!     threeway TRACE_DIR KERNEL [--circuit DIR [--fuse]] [--limit N]
 
@@ -22,8 +24,6 @@ use rho_lang::parser::parse_rho_program;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-type Q = Fixed<32, 0>;
 
 struct Call {
     inputs: BTreeMap<String, Vec<f64>>,
@@ -100,6 +100,15 @@ fn simulate_again(dir: &Path, port_inputs: &[Vec<f64>]) -> Vec<f64> {
     doubles(&std::fs::read(&out).unwrap())
 }
 
+/// The program run in `Fixed<W, 0>` on one call's inputs: OUTPUT, as f64.
+fn fixed<const W: u32>(block: &rho_lang::ast::ToposBlock, inputs: &BTreeMap<String, (Vec<usize>, Vec<f64>)>) -> Vec<f64> {
+    let mut env: Env<Fixed<W, 0>> = Env::new();
+    for (name, (shape, values)) in inputs {
+        env.insert(name.clone(), Grid::from(shape.clone(), values.iter().map(|&v| Fixed::<W, 0>::from_f64(v)).collect()));
+    }
+    interpret(block, &env, 0.0).unwrap()["OUTPUT"].cells.iter().map(|q| q.to_f64()).collect()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let usage = "threeway TRACE_DIR KERNEL [--circuit DIR [--fuse]] [--limit N]";
@@ -127,9 +136,10 @@ fn main() {
         }
     }
 
+    let width = if kernel.starts_with("dsa_") { 64 } else { 32 };
     let circuit = circuit_dir.as_ref().map(|_| {
         let emit = if fuse { sv::emit_fused } else { sv::emit };
-        emit(&block, 0.0, None, sv::Numbers::Fixed { width: 32, frac: 0 })
+        emit(&block, 0.0, None, sv::Numbers::Fixed { width, frac: 0 })
             .unwrap_or_else(|e| panic!("{kernel}: the circuit was refused: {e}"))
     });
 
@@ -137,13 +147,13 @@ fn main() {
     let (mut so_ok, mut fixed_ok, mut circuit_ok, mut cycles) = (0, 0, 0, 0u64);
     for (n, call) in trace.calls.iter().take(limit).enumerate() {
         let mut env: Env<f64> = Env::new();
-        let mut fenv: Env<Q> = Env::new();
+        let mut given: BTreeMap<String, (Vec<usize>, Vec<f64>)> = BTreeMap::new();
         for (name, cells) in &trace.inputs {
             let values = &call.inputs[name];
             assert_eq!(values.len(), *cells);
             let shape = shapes[name].clone();
             env.insert(name.clone(), Grid::from(shape.clone(), values.clone()));
-            fenv.insert(name.clone(), Grid::from(shape, values.iter().map(|&v| Q::from_f64(v)).collect()));
+            given.insert(name.clone(), (shape, values.clone()));
         }
         let meant = interpret(&block, &env, 0.0).unwrap()["OUTPUT"].cells.clone();
         assert_eq!(meant.len(), trace.output_cells);
@@ -152,7 +162,7 @@ fn main() {
         } else {
             eprintln!("{kernel} call {n}: the compiled kernel differs from the interpreter");
         }
-        let fixed: Vec<f64> = interpret(&block, &fenv, 0.0).unwrap()["OUTPUT"].cells.iter().map(|q| q.to_f64()).collect();
+        let fixed: Vec<f64> = if width == 64 { fixed::<64>(&block, &given) } else { fixed::<32>(&block, &given) };
         if bits(&fixed) == bits(&meant) {
             fixed_ok += 1;
         } else {

@@ -167,8 +167,10 @@ def catalogue():
     """Every kernel the three parameter sets use, by name."""
     progs = {}
     for k, l, g in SHAPES.values():
+        # c is the one polynomial alone, and only ever taken forward.
         for r in (1, k, l):
             progs[f"dsa_ntt_r{r}"] = ntt(r)
+        for r in (k, l):
             progs[f"dsa_intt_r{r}"] = intt(r)
         for r in (k, l):
             progs[f"dsa_pmul_r{r}"] = pmul(r)
