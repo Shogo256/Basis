@@ -1,0 +1,20 @@
+[package]
+name = "rhodium"
+version = "0.1.0"
+edition = "2021"
+description = "ML-KEM (FIPS 203) with its arithmetic in ρ: the product host, in Rust"
+license = "AGPL-3.0-only"
+publish = false
+
+# The kernels are compiled by rhoc (build.rs) from ../kernels/mlkem.rho, as
+# rhodium/kernels.py compiles them, and loaded at run time.
+[dependencies]
+getrandom = "0.2"
+libloading = "0.8"
+serde_json = "1"
+sha3 = "0.10"
+subtle = "2.6"
+zeroize = "1.8"
+
+[profile.release]
+debug = 1
