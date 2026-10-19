@@ -27,7 +27,7 @@ kem.zeroize()                      # overwrite what the kernels left in memory
 | `rhodium/mlkem.py` | The host: K-PKE and ML-KEM (Algorithms 13–21), the input checks of 7.2 and 7.3, on a ρ core or on the reference |
 | `rhodium/reference.py` | FIPS 203 transcribed line by line in Python integers: the oracle, sharing nothing with the kernels |
 | `tests/` | Layers 1 and 2: every kernel against the reference, the NTT's algebra, NIST's ACVP vectors, OpenSSL |
-| `rhodium/trace.py`, `rhodium/jaxcheck.py`, `check/` | Layer 3: the kernel, the interpreter, fixed point, the circuit and JAX on every recorded ACVP call |
+| `rhodium/trace.py`, `rhodium/jaxcheck.py`, `check/` | Layer 3: the kernel, the interpreter, fixed point, the circuit (as written and fused) and JAX on every recorded ACVP call |
 | `formal/prove.py`, `check/src/bin/exhaust.rs` | Layer 4: the arithmetic's circuits proved by sby and bitwuzla; `red24` over all 2^24 inputs |
 | `ct/` | Layer 5: the constant-time lint and code audit, and a dudect-style timing test |
 | `check/src/bin/synth.rs` | Area and clock of a kernel's circuit on an ECP5 (Yosys, nextpnr) |
@@ -67,7 +67,7 @@ python3 ct/audit.py && python3 ct/dudect.py
 ## Results
 
 Measured on this machine (Intel i7-8550U, 4 cores, Linux 7.0, ρ at
-00f3bb3), 2026-10-18 and 19. The five layers are those of the spec's §9.
+00f3bb3; the fused circuits at 036a171), 2026-10-18 and 19. The five layers are those of the spec's §9.
 
 **Layer 1, the mathematics.** Every kernel equals `reference.py` on random
 inputs (hypothesis, 40 examples per property) and at the extremes; compression
@@ -84,9 +84,10 @@ per parameter set).
 **Layer 3, the three targets.** The 180 ACVP cases make 1,971 kernel calls
 over the 33 kernels. On every one, the compiled kernel equals ρ's reference
 interpreter, the interpreter in 32-bit fixed point equals it in binary64, the
-circuit at `--fixed 32.0` (Verilator) equals the fixed-point interpreter, and
-the jitted JAX module equals the kernel — bit for bit, every call of every
-kernel (`scripts/layer3.sh`, 14 min with 33 circuits built by Verilator).
+circuit at `--fixed 32.0` (Verilator) equals the fixed-point interpreter, as
+written and fused (`--fuse`), and the jitted JAX module equals the kernel —
+bit for bit, every call of every kernel (`scripts/layer3.sh`, 27 min with 66
+circuits built by Verilator).
 
 **Layer 4, the circuits proved.** sby with bitwuzla, every input in range at
 once, on the RTL and on the netlist Yosys synthesises:
@@ -106,6 +107,14 @@ two free values meeting a reduction), so they are not claimed whole. Each
 part with its meaning one off fails in 2–3 s, so no proof is vacuous.
 `red24` also gives x mod q for all 2^24 inputs in the interpreter in
 binary64 (40 s) and in fixed point (50 s).
+
+The circuits `rhoc --fuse` emits (`formal/prove.py --fuse`), where fusing
+makes `red24` one stage instead of four and `combine`, `isum` and `bsum` one
+instead of two, are proved the same way: `red24` on the RTL in 13 min 24 s
+and on the netlist in 14 min 23 s, the other five in 1–3 s each on both;
+each with its meaning one off fails in 2 s. Fused whole, `butterfly`,
+`ibutterfly` and `bmul` (one or two stages) did not finish in an hour each
+either.
 
 **Layer 5, constant time.** (a) `rhoc --constant-time` with the tables public
 passes all 33 kernels and refuses them without `--public`. (b) In the code
@@ -155,8 +164,11 @@ of context; before the stage pipelining of M5; `check/src/bin/synth.rs`):
 | Kernel | LUT4 | FF | DSP | Block RAM | Clock |
 |---|---|---|---|---|---|
 | `ntt_k3` | 17,211 | 9,815 | 112 | 98 | 21.9 MHz |
+| `ntt_k3`, fused | 14,242 | 3,795 | 112 | 49 | 7.3 MHz |
 | `intt_k3` | 17,973 | 11,733 | 119 | 98 | 31.8 MHz |
+| `intt_k3`, fused | 15,098 | 4,817 | 119 | 70 | 6.0 MHz |
 | `matvec_k3` | 14,524 | 5,735 | 50 | 60 | 37.8 MHz |
+| `matvec_k3`, fused | 10,406 | 1,452 | 50 | 23 | 5.7 MHz |
 | `compress_d10_k3` | 63 | 195 | 4 | 0 | 51.9 MHz |
 
 §10 designed `ntt_k3` at 14 DSP, 5–7k LUT4 and 7–9 block RAMs, fitting an
@@ -172,8 +184,21 @@ feed the tables from ROM (§12's open question; the numbers argue for ROM).
 `--explain` with `--emit-sv` shows where it goes: 63 stages, because the
 circuit, unlike the kernel, keeps every flow a function call makes; 7
 products of two variables and 42 by a constant at 32 bits, which are the 112
-DSP blocks; 21 replay memories. Fusing stages in the circuit, narrowing the
-cells and pipelining the stages belong to M5.
+DSP blocks; 21 replay memories.
+
+`rhoc --fuse` (`synth KERNEL DIR --fuse`) fuses the circuit as the kernel is
+fused: `ntt_k3` becomes 14 stages with 14 replay memories, `intt_k3` 21 with
+21 (from 82 and 28), `matvec_k3` 7 with 6 (from 42 and 13). The fused rows
+above are what that buys and costs: registers fall by 59–75 %, block RAMs by
+29–62 %, LUT4 by 16–28 %, and the DSP blocks stay, the products being the
+same; the clock falls three- to sevenfold, since a stage now computes a
+layer's butterflies (a product and its reductions) or a whole base-case
+product in one clock. Fewer replays make a call of these three 24–38 % fewer
+clocks (`ntt_k3` 17,064 → 11,576), not enough to make up for it: a call of
+`ntt_k3` takes 0.78 ms at 21.9 MHz and 1.59 ms fused at 7.3 MHz. So fusing
+is the area half of M5 and is asked for, not the default: pipelining the
+fused stages (the parts a stage computes once, into locals, are where to
+cut) and narrowing the cells remain.
 
 ## Where it departs from the specification
 
