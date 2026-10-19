@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! KeyGen, Encaps and Decaps of each parameter set on one thread: the best
-//! and the median of `rounds` batches of `per` calls, per call. Then
-//! Encaps-768 on 1, 2, 4, ... threads at once: calls per second in all.
+//! KeyGen, Encaps and Decaps of each ML-KEM parameter set, and KeyGen, Sign
+//! and Verify of each ML-DSA one, on one thread: the best and the median of
+//! `rounds` batches of `per` calls, per call. Then Encaps-768 on 1, 2, 4, ...
+//! threads at once: calls per second in all.
 //!
 //!     bench [ROUNDS [PER]]
 
 use std::time::Instant;
 
-use rhodium::{MlKem, ParameterSet};
+use rhodium::{DsaParameterSet, MlDsa, MlKem, ParameterSet};
 
 fn timed(rounds: usize, per: usize, mut f: impl FnMut()) -> (f64, f64) {
     for _ in 0..per {
@@ -39,6 +40,24 @@ fn main() {
         let d = timed(rounds, per, || drop(kem.decaps(&dk, &c).unwrap()));
         let us = |(b, m): (f64, f64)| format!("{:.1} / {:.1} us", b * 1e6, m * 1e6);
         println!("{:<12} KeyGen {:<18} Encaps {:<18} Decaps {}", p.name(), us(k), us(e), us(d));
+    }
+
+    // Signing takes as many rounds as its candidates need: a tenth of the
+    // calls per batch, each signing a message of its own.
+    let per_dsa = (per / 10).max(1);
+    for p in DsaParameterSet::ALL {
+        let dsa = MlDsa::new(p).unwrap();
+        let (pk, sk) = dsa.keygen().unwrap();
+        let sig = dsa.sign(&sk, b"Rhodium", b"").unwrap();
+        let mut n = 0u64;
+        let k = timed(rounds, per_dsa, || drop(dsa.keygen().unwrap()));
+        let s = timed(rounds, per_dsa, || {
+            n += 1;
+            drop(dsa.sign(&sk, &n.to_le_bytes(), b"").unwrap())
+        });
+        let v = timed(rounds, per_dsa, || assert!(dsa.verify(&pk, b"Rhodium", &sig, b"")));
+        let us = |(b, m): (f64, f64)| format!("{:.1} / {:.1} us", b * 1e6, m * 1e6);
+        println!("{:<12} KeyGen {:<18} Sign {:<20} Verify {}", p.name(), us(k), us(s), us(v));
     }
 
     let kem = MlKem::new(ParameterSet::MlKem768).unwrap();

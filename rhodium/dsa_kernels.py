@@ -101,11 +101,17 @@ def pmul(rows):
 
 
 def matvec(k, l):
-    """Â ∘ v̂ (Algorithm 48): k x l products summed over l; a sum of l ≤ 7
-    residues is under 7q < 2^27."""
-    return [_declare("A", k, l, N), _declare("V", l, N),
-            "    (red46 (A × (□0 V))) → P",
-            "    (red27 (◇+1 P)) → ="]
+    """Â ∘ v̂ (Algorithm 48): column j of Â (A_j, k x 256) times entry j of v̂
+    (V_j, 1 x 256, stretched over the k rows), reduced, summed over j; a sum
+    of l ≤ 7 residues is under 7q < 2^27. The columns come in one by one so
+    that nothing of k x l x 256 is made: for ML-DSA-87 that is 112 KB, which
+    ρ would keep between calls, and the kernel would not be reentrant."""
+    terms = [f"(red46 (A{j} × V{j}))" for j in range(l)]
+    total = terms[0]
+    for term in terms[1:]:
+        total = f"({total} + {term})"
+    return ([_declare(f"A{j}", k, N) for j in range(l)] + [_declare(f"V{j}", 1, N) for j in range(l)]
+            + [f"    (red27 {total}) → ="])
 
 
 def add(rows):

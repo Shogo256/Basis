@@ -48,7 +48,9 @@ class RhoCore:
         return kernel(f"dsa_pmul_r{len(s)}")(C=c, S=s)
 
     def matvec(self, a, v):
-        return kernel(f"dsa_matvec_k{len(a)}_l{len(v)}")(A=a, V=v)
+        inputs = {f"A{j}": a[:, j, :] for j in range(len(v))}
+        inputs.update({f"V{j}": v[j:j + 1] for j in range(len(v))})
+        return kernel(f"dsa_matvec_k{len(a)}_l{len(v)}")(**inputs)
 
     def add(self, a, b):
         return kernel(f"dsa_add_r{len(a)}")(A=a, B=b)

@@ -41,38 +41,47 @@ fn main() {
     std::fs::create_dir_all(&out).unwrap();
     let definitions_path = manifest.join("../kernels/mlkem.rho");
     let definitions = std::fs::read_to_string(&definitions_path).unwrap();
+    let dsa_path = manifest.join("../kernels/mldsa.rho");
+    let dsa_definitions = std::fs::read_to_string(&dsa_path).unwrap();
     let rhoc = rhoc(&manifest);
     println!("cargo:rerun-if-changed={}", definitions_path.display());
+    println!("cargo:rerun-if-changed={}", dsa_path.display());
     println!("cargo:rerun-if-changed=src/catalogue.rs");
     println!("cargo:rerun-if-changed={}", rhoc.display());
     println!("cargo:rerun-if-env-changed=RHOC");
     println!("cargo:rerun-if-env-changed=RHODIUM_PORTABLE");
 
     let public = catalogue::table_names().join(",");
+    let dsa_public = catalogue::dsa_table_names().join(",");
     let portable = std::env::var_os("RHODIUM_PORTABLE").is_some_and(|v| v == "1");
-    // The host calls every kernel but the base-case products alone, which
-    // matvec and inner contain.
-    let work: Vec<(String, String)> = catalogue::catalogue()
+    // (name, source, the tables it may read as public). The host calls
+    // every ML-KEM kernel but the base-case products alone, which matvec
+    // and inner contain, and every ML-DSA kernel but LowBits alone, whose
+    // norm it takes instead.
+    let mut work: Vec<(String, String, &str)> = catalogue::catalogue()
         .into_iter()
         .filter(|(name, _)| !name.starts_with("basemul"))
-        .map(|(name, body)| {
-            let text = catalogue::source(&definitions, &body);
-            (name, text)
-        })
+        .map(|(name, body)| (name, catalogue::source(&definitions, &body), public.as_str()))
         .collect();
+    work.extend(
+        catalogue::dsa_catalogue()
+            .into_iter()
+            .filter(|(name, _)| !name.starts_with("dsa_low") || name.starts_with("dsa_lownorm"))
+            .map(|(name, body)| (name, catalogue::source(&dsa_definitions, &body), dsa_public.as_str())),
+    );
     let queue = Mutex::new(work.iter());
     let failures = Mutex::new(Vec::new());
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| loop {
-                let Some((name, text)) = queue.lock().unwrap().next() else { break };
+                let Some((name, text, public)) = queue.lock().unwrap().next() else { break };
                 let rho = out.join(format!("{name}.rho"));
                 let so = out.join(format!("{name}.so"));
                 std::fs::write(&rho, text).unwrap();
                 let mut cmd = Command::new(&rhoc);
                 cmd.arg(&rho).arg("-o").arg(&so);
-                cmd.args(["--threads", "1", "--constant-time", "--public", &public, "--explain"]);
+                cmd.args(["--threads", "1", "--constant-time", "--public", *public, "--explain"]);
                 if portable {
                     cmd.arg("--portable");
                 }

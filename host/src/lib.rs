@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! ML-KEM (FIPS 203) with its arithmetic in ρ: the product host.
+//! ML-KEM (FIPS 203) with its arithmetic in ρ: the product host; ML-DSA
+//! (FIPS 204) the same way in [`mldsa`].
 //!
 //! The host owns what the specification gives it (§6): hashing, sampling,
 //! byte encoding, the control flow of KeyGen / Encaps / Decaps and the
@@ -29,6 +30,7 @@
 
 pub mod catalogue;
 pub mod kernels;
+pub mod mldsa;
 pub mod tables;
 
 use std::sync::{Arc, OnceLock};
@@ -39,6 +41,7 @@ use subtle::{ConditionallySelectable, ConstantTimeEq};
 use zeroize::Zeroizing;
 
 pub use kernels::Kernels;
+pub use mldsa::{DsaParameterSet, MlDsa, PreHash};
 
 const Q: u32 = 3329;
 const N: usize = 256;
@@ -99,6 +102,10 @@ pub enum Error {
     DecapsulationInput,
     /// The operating system gave no randomness.
     Randomness,
+    /// A key of the wrong length (ML-DSA).
+    Key,
+    /// A context longer than 255 bytes (ML-DSA).
+    Context,
 }
 
 impl std::fmt::Display for Error {
@@ -108,6 +115,8 @@ impl std::fmt::Display for Error {
             Error::EncapsulationKey => write!(f, "the encapsulation key fails the modulus check"),
             Error::DecapsulationInput => write!(f, "the decapsulation key or the ciphertext fails the checks"),
             Error::Randomness => write!(f, "no randomness from the operating system"),
+            Error::Key => write!(f, "a key of the wrong length"),
+            Error::Context => write!(f, "a context longer than 255 bytes"),
         }
     }
 }

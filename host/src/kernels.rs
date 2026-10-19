@@ -139,20 +139,25 @@ impl Kernel {
 pub struct Kernels {
     kernels: BTreeMap<String, Kernel>,
     // Read through the kernels' table pointers; never written after load.
-    _tables: BTreeMap<String, Box<[f64]>>,
+    // ML-KEM's and ML-DSA's, which use the same names for other values.
+    _tables: [BTreeMap<String, Box<[f64]>>; 2],
 }
 
 impl Kernels {
-    /// Load every `NAME.so` in `dir`.
+    /// Load every `NAME.so` in `dir`; a kernel whose name starts `dsa_` is
+    /// ML-DSA's and reads ML-DSA's tables, any other ML-KEM's.
     pub fn load(dir: &Path) -> Result<Kernels, String> {
-        let tables: BTreeMap<String, Box<[f64]>> =
-            tables::rows().into_iter().map(|(name, row)| (name, row.into_boxed_slice())).collect();
+        let boxed = |rows: BTreeMap<String, Vec<f64>>| -> BTreeMap<String, Box<[f64]>> {
+            rows.into_iter().map(|(name, row)| (name, row.into_boxed_slice())).collect()
+        };
+        let tables = [boxed(tables::rows()), boxed(tables::dsa_rows())];
         let mut kernels = BTreeMap::new();
         let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         for entry in entries {
             let path = entry.map_err(|e| e.to_string())?.path();
             if path.extension().is_some_and(|e| e == "so") {
-                let kernel = Kernel::load(&path, &tables)?;
+                let dsa = path.file_stem().is_some_and(|s| s.to_string_lossy().starts_with("dsa_"));
+                let kernel = Kernel::load(&path, &tables[usize::from(dsa)])?;
                 kernels.insert(kernel.name.clone(), kernel);
             }
         }

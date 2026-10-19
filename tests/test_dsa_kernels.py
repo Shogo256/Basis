@@ -57,7 +57,8 @@ class Arithmetic(unittest.TestCase):
             A[:, :, 0] = Q - 1
             v[:, 0] = Q - 1
             want = ref.matvec([[[int(x) for x in A[i, j]] for j in range(l)] for i in range(k)], [[int(x) for x in p] for p in v])
-            self.assertEqual(run(f"dsa_matvec_k{k}_l{l}", A=A, V=v).tolist(), want)
+            columns = {f"A{j}": A[:, j, :] for j in range(l)} | {f"V{j}": v[j:j + 1] for j in range(l)}
+            self.assertEqual(run(f"dsa_matvec_k{k}_l{l}", **columns).tolist(), want)
 
     def test_norms_and_counts(self):
         for k, l, g in dk.SHAPES.values():

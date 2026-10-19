@@ -61,6 +61,47 @@ pub fn rows() -> BTreeMap<String, Vec<f64>> {
     rows
 }
 
+/// ML-DSA's tables (FIPS 204), as rhodium/dsa_kernels.py builds them: for
+/// each of the 8 layers its row of ζ (Algorithm 41's ζ^BitRev8(m), 1753 a
+/// 512th root of unity mod q = 8380417), of the inverse's ζ (Algorithm 42's,
+/// its sign folded into the upper half's difference), of partners and of
+/// halves.
+pub fn dsa_rows() -> BTreeMap<String, Vec<f64>> {
+    const DQ: u64 = 8380417;
+    let pow = |mut b: u64, mut e: u64| {
+        let mut acc = 1u64;
+        b %= DQ;
+        while e > 0 {
+            if e & 1 == 1 {
+                acc = acc * b % DQ;
+            }
+            b = b * b % DQ;
+            e >>= 1;
+        }
+        acc
+    };
+    let zetas: Vec<f64> = (0..N).map(|m| pow(1753, (m as u8).reverse_bits() as u64) as f64).collect();
+    let mut rows = BTreeMap::new();
+    for layer in 0..8 {
+        let length = 128 >> layer;
+        let (mut z, mut partner, mut upper) = (vec![0.0; N], vec![0.0; N], vec![0.0; N]);
+        for j in 0..N {
+            z[j] = zetas[(1 << layer) + j / (2 * length)];
+            let hi = j % (2 * length) >= length;
+            upper[j] = if hi { 1.0 } else { 0.0 };
+            partner[j] = if hi { (j - length) as f64 } else { (j + length) as f64 };
+        }
+        let ilen = 1 << layer;
+        let nb = 128 / ilen;
+        let iz: Vec<f64> = (0..N).map(|j| zetas[2 * nb - 1 - j / (2 * ilen)]).collect();
+        rows.insert(format!("ZETA{layer}"), z);
+        rows.insert(format!("IZETA{layer}"), iz);
+        rows.insert(format!("PARTNER{layer}"), partner);
+        rows.insert(format!("UPPER{layer}"), upper);
+    }
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
