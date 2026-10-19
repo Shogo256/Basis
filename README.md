@@ -2,10 +2,25 @@
 
 **The arithmetic of ML-KEM (FIPS 203), written in ρ.** One source per kernel
 becomes a native kernel (`.so`, C ABI), a JAX module and a SystemVerilog
-circuit; a Python host does the bytes, the hashes, the sampling and the
-control flow, and calls the kernels for every operation on coefficients mod
-q = 3329. The work follows the specification *耐量子暗号の算術核 実装仕様書*
-(2026-10-18) through its first stage, M1–M4.
+circuit; a host does the bytes, the hashes, the sampling and the control
+flow, and calls the kernels for every operation on coefficients mod q =
+3329. The work follows the specification *耐量子暗号の算術核 実装仕様書*
+(2026-10-18) through its first stage, M1–M4, and adds the product host the
+specification leaves open (§6), in Rust.
+
+The host in Rust (`host/`), constant time and safe to call from any thread:
+
+```rust
+use rhodium::{MlKem, ParameterSet};
+
+let kem = MlKem::new(ParameterSet::MlKem768)?;   // or MlKem512, MlKem1024
+let (ek, dk) = kem.keygen()?;
+let (key, ct) = kem.encaps(&ek)?;
+assert_eq!(*kem.decaps(&dk, &ct)?, *key);
+kem.zeroize();                                    // overwrite what the kernels left on the stack
+```
+
+The host in Python, on which the five layers of checks were run:
 
 ```python
 from rhodium.mlkem import MLKEM
@@ -24,12 +39,13 @@ kem.zeroize()                      # overwrite what the kernels left in memory
 | `kernels/mlkem.rho` | The functions: the reductions `red_sub`, `fold16`, `barrett`, `red24`; the forward layer `combine`, `butterfly`, `layer`; the inverse `isum`, `ipick`, `ibutterfly`, `ilayer`; the base-case product `bsum`, `bmul` |
 | `rhodium/kernels.py` | Each kernel as those functions plus declarations and calls, per shape; compiled by `rhoc`, called through `rho_kernel_exec_spaces` |
 | `rhodium/tables.py` | The public tables: for each NTT layer its row of ζ (in forward and in inverse order), of partners and of halves; the pair, parity and γ tables |
-| `rhodium/mlkem.py` | The host: K-PKE and ML-KEM (Algorithms 13–21), the input checks of 7.2 and 7.3, on a ρ core or on the reference |
+| `host/` | The product host, in Rust: the same algorithms on the same kernels, which `build.rs` compiles with the constant-time rules enforced; tests against ACVP, OpenSSL and the Python host's programs and tables, threads at once; `bench` and `dudect` |
+| `rhodium/mlkem.py` | The verification host, in Python: K-PKE and ML-KEM (Algorithms 13–21), the input checks of 7.2 and 7.3, on a ρ core or on the reference |
 | `rhodium/reference.py` | FIPS 203 transcribed line by line in Python integers: the oracle, sharing nothing with the kernels |
 | `tests/` | Layers 1 and 2: every kernel against the reference, the NTT's algebra, NIST's ACVP vectors, OpenSSL |
 | `rhodium/trace.py`, `rhodium/jaxcheck.py`, `check/` | Layer 3: the kernel, the interpreter, fixed point, the circuit (as written and fused) and JAX on every recorded ACVP call |
 | `formal/prove.py`, `check/src/bin/exhaust.rs` | Layer 4: the arithmetic's circuits proved by sby and bitwuzla; `red24` over all 2^24 inputs |
-| `ct/` | Layer 5: the constant-time lint and code audit, and a dudect-style timing test |
+| `ct/` | Layer 5: the constant-time lint and code audit, and a dudect-style timing test; `host_audit.py`, the Rust host's division audit |
 | `check/src/bin/synth.rs` | Area and clock of a kernel's circuit on an ECP5 (Yosys, nextpnr) |
 | `vectors/acvp/` | NIST's ACVP vectors for FIPS 203 (provenance and hashes in its README) |
 
@@ -64,10 +80,16 @@ python3 formal/prove.py red24
 python3 ct/audit.py && python3 ct/dudect.py
 ```
 
+```bash
+cd host && cargo test --release && target/release/bench && target/release/dudect
+```
+
 ## Results
 
 Measured on this machine (Intel i7-8550U, 4 cores, Linux 7.0, ρ at
-00f3bb3; the fused circuits at 036a171), 2026-10-18 and 19. The five layers are those of the spec's §9.
+00f3bb3; the fused circuits at 036a171; the Rust host, and layers 1, 2, 3
+and 5 again, on the reentrant kernels of c84576e), 2026-10-18 and 19. The
+five layers are those of the spec's §9.
 
 **Layer 1, the mathematics.** Every kernel equals `reference.py` on random
 inputs (hypothesis, 40 examples per property) and at the extremes; compression
@@ -117,25 +139,63 @@ each with its meaning one off fails in 2 s. Fused whole, `butterfly`,
 either.
 
 **Layer 5, constant time.** (a) `rhoc --constant-time` with the tables public
-passes all 33 kernels and refuses them without `--public`. (b) In the code
-the compiler produced: no call to sqrt, exp, log, sin, cos or pow; every
-`fdiv` by a constant; the only division instructions are compression's
-division by q (`vdivpd`, `vdivsd`). (c) `ct/dudect.py`, a million calls per
-kernel, fixed against random secrets, Welch's t on all calls and below the
-50th to 99th percentiles: `ntt_k3` 1.93, `intt_k3` 1.00, `matvec_k3` 1.46,
-`inner_k3` 1.40, `compress_d10_k3` 2.25, `compress_d1_k1` 1.42 at most — under
-4.5, so no leak shows. `decompress_d10_k3` gave 8.12 once, below the median;
-three repeats gave at most 1.97, and two A/A runs (both classes the same
-value) 3.26 and 1.62, so it is read as noise, and written down. The harness
-is the third: the first two copied each input in just before its call, and
-an A/A run with them gave |t| up to 106 on a 350-cycle kernel — the copy, not
-the kernel. Now inputs are written ahead in batches, as dudect does, and A/A
-runs stay under 3.3. The CPU is an i7-8550U (Kaby Lake R); the kernels'
-division by q in compression showed no dependence here, which says nothing
-about cores whose divider has an early exit (§12, risk 3).
+passes all 33 kernels and refuses them without `--public`. (b) In the code the
+compiler produced: no call to sqrt, exp, log, sin, cos or pow; every `fdiv` by
+a constant; the only division instructions are compression's division by q
+(`vdivpd`, `vdivsd`). (c) `ct/dudect.py`, a million calls per kernel, fixed
+against random secrets, Welch's t on all calls and below the 50th to 99th
+percentiles: `ntt_k3` 1.93, `intt_k3` 1.00, `matvec_k3` 1.46, `inner_k3` 1.40,
+`compress_d10_k3` 2.25, `compress_d1_k1` 1.42 at most — under 4.5, so no leak
+shows. Again on the reentrant kernels: 0.65, 1.63, 1.63, 1.58, 1.91 and 1.61
+(A/A at most 2.00). `decompress_d10_k3` is not clean: of twelve runs, four
+crossed 4.5 (8.12 at first; on the reentrant kernels −4.69, +6.18 and +4.67,
+the sign changing), the other eight gave at most 3.66, and its seven A/A runs
+stayed under 3.3 (at most 2.47 on the reentrant kernels). Its code has no
+branch, index or division that depends on its input; a difference that changes
+sign suggests the machine (a clock that moves with the data's power, say)
+rather than the code, but the test does not show that. In ML-KEM its input is
+the ciphertext's u, which is public; the decompression that sees a secret (the
+message, d = 1) is not this one. The harness is the third: the first two
+copied each input in just before its call, and an A/A run with them gave |t|
+up to 106 on a 350-cycle kernel — the copy, not the kernel. Now inputs are
+written ahead in batches, as dudect does, and A/A runs stay under 3.3. The CPU
+is an i7-8550U (Kaby Lake R); the kernels' division by q in compression showed
+no dependence here, which says nothing about cores whose divider has an early
+exit (§12, risk 3).
 
-**Memory.** `rho_kernel_zeroize`: after one `ntt_k3` call 9,984 coefficients
-lie on the stack below the caller; after zeroize, none.
+**Memory.** `rho_kernel_zeroize`: after one `ntt_k3` call 9,981–9,985
+values in [1, q) lie on the stack below the caller (13 spaces of 768
+coefficients); after zeroize, 1, which was there before the call too.
+
+**The Rust host** (`host/`). The same algorithms as `rhodium/mlkem.py`, on
+the same kernels: `build.rs` writes each kernel's program as `kernels.py`
+does (a test holds all 33 to `kernels.py`'s text, and the 31 table rows to
+`tables.py`'s bits) and compiles it with `rhoc --constant-time`, so a kernel
+that breaks the rules fails the build. It matches the ACVP vectors as the
+Python host does (75 key generations, 75 encapsulations, 30 decapsulations,
+60 key checks), and OpenSSL on 24 fresh seeds a run (keys, ciphertexts and
+the implicit rejection). Constant time: no branch, index or division depends
+on a secret; coefficients are reduced by a masked subtraction and the
+re-encryption check compares every byte and selects the key with `subtle`.
+`ct/host_audit.py` disassembles the host, sha3, keccak, subtle and zeroize
+(73 functions) and finds no division on the secret path (a `%` planted in
+the reduction is found in the two functions it is inlined into); `dudect`
+on Decaps-768, 10^5 calls a test: valid against rejected ciphertexts |t|
+1.19 and 2.48 (A/A 1.10), and a fixed key against keys that share its
+matrix seed ρ and differ in every secret 0.68 (A/A 3.02), all under 4.5.
+Against wholly fresh keys it is 58.9 and 26.1, from ρ: Â is sampled by
+rejection, in a time that depends on ρ (about 5,000 of 700,000 cycles),
+which is public and allowed to (§6). The conditional jumps of the
+functions that unpack and sample secrets test lengths, counters and the
+parameter set only (read off the disassembly). Secrets are overwritten
+when dropped; `MlKem::zeroize` overwrites the kernels' stack.
+
+Eight threads may call it at once, each on a default stack: ρ's kernels are
+now reentrant (their table of pointers was the library's own, and two
+calls at once read each other's: 988 wrong of 1,600 from eight threads),
+and a fused intermediate no longer takes stack it never uses (the
+matrix-vector product for k = 4 needed 2.1 MB, more than a thread is
+given; now 222 KB). A test runs ACVP cases on eight threads at once.
 
 **Speed, against §10's design values** (`scripts/bench.py`, quiet machine).
 
@@ -148,6 +208,12 @@ lie on the stack below the caller; after zeroize, none.
 | ML-KEM-768 KeyGen / Decaps | 0.67 / 1.07 ms best (0.72 / 1.17 median) | — |
 | ML-KEM-512 KeyGen / Encaps / Decaps | 0.44 / 0.67 / 0.80 ms best | — |
 | ML-KEM-1024 KeyGen / Encaps / Decaps | 0.90 / 1.18 / 1.35 ms best | — |
+| ML-KEM-768 Encaps, Rust host | 254 us best (a run's best: 254–304 us) | under 1 ms |
+| ML-KEM-768 KeyGen / Decaps, Rust host | 211 / 332 us best | — |
+| ML-KEM-512 KeyGen / Encaps / Decaps, Rust host | 98 / 133 / 194 us best | — |
+| ML-KEM-1024 KeyGen / Encaps / Decaps, Rust host | 282 / 339 / 449 us best | — |
+| Encaps-768, Rust host, 1 / 2 / 4 / 8 threads | 3,421 / 6,255 / 9,789 / 10,240 calls/s | — |
+| OpenSSL 3.5.5, ML-KEM-768 KeyGen / Encaps / Decaps | 60–71 / 40–44 / 63–67 us | — |
 
 `ntt_k3` meets the starting value and misses the aim. Of its 14 sweeps
 (`rhoc build/ntt_k3.rho --explain` lists them), the seven that read a partner
@@ -157,6 +223,16 @@ by `⌷` run one cell at a time (about 2.3 us each, half the transform); a vecto
 rows as inputs, and ρ's vector path for a row stretched over rows brought it
 to 31.7. The first host took 5.2 ms per Encaps, mostly in a key check done
 on Python bit lists and in sampling the matrix one entry at a time.
+
+The Rust host's numbers are the best of four runs of
+`host/target/release/bench` (20 x 200 calls each); the machine's other work
+moves a run's best by about a tenth. It is 3.7 times the Python host and a
+sixth of OpenSSL, whose arithmetic is hand-written in integers: the kernels
+are 177 us of Encaps-768's 254 (its eleven calls, each measured at the C ABI),
+so the host is no longer what is slow. Re-measured on the reentrant kernels,
+the kernels take what they took (`ntt_k3` 31.3 and 32.4, `matvec_k3` 76.1 and
+79.8 us in two runs, against 31.7 and 76.9). Encaps on four threads at once
+gives 2.9 times one thread's calls, on four cores.
 
 **Circuits on an ECP5-85k** (`--fixed 32.0`, Yosys 0.67 and nextpnr 0.11 out
 of context; before the stage pipelining of M5; `check/src/bin/synth.rs`):
@@ -235,8 +311,15 @@ cut) and narrowing the cells remain.
 - **ρ had to change in more places than §8 lists** (all in ρ's history and
   changelog): the interval analysis ran `rhoc` out of memory on seven NTT
   layers; a row stretched over rows ran one cell at a time; fusion copied a
-  fold into a reader that named it twice; and the circuit and JAX emitters
+  fold into a reader that named it twice; the circuit and JAX emitters
   read `ind` of a comparison as the mask's indicator, wrong where a zero
-  passes — found by the formal proof of the butterfly.
+  passes — found by the formal proof of the butterfly; and, found by the
+  Rust host, a kernel was not reentrant and gave fused intermediates stack
+  they never use.
+- **The product host is Rust**, of the two §6 leaves open, as the one more
+  easily shipped; SPARK's proofs of information flow are not had. Its
+  kernels are loaded at run time from the directory `build.rs` compiled
+  them into (`Kernels::load` takes another), not linked in: every kernel
+  exports the same symbols.
 - **No CI server.** This repository has no remote; `scripts/check.sh` is what
   CI would run.
