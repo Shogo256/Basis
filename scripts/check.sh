@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:-}
 
-echo "== layers 1 and 2: kernels against the reference, ACVP, OpenSSL"
+echo "== layers 1 and 2: kernels against the references, ACVP, OpenSSL (ML-KEM and ML-DSA)"
 python3 -m unittest discover -s tests -t .
 
 echo "== the Rust host: ACVP, OpenSSL, the same kernels and tables, threads at once"
@@ -20,15 +20,18 @@ echo "== layer 3: kernel, interpreter, fixed point, circuit, JAX on every ACVP c
 if [ "$mode" = "--quick" ]; then scripts/layer3.sh --no-circuit; else scripts/layer3.sh; fi
 
 if [ "$mode" != "--quick" ]; then
-    echo "== layer 4: red24 over all 2^24 inputs, and its circuit proved"
+    echo "== layer 4: red24 over all 2^24 inputs, and its circuit proved; ML-DSA's parts proved"
     check/target/release/exhaust kernels/mlkem.rho
     python3 formal/prove.py red24
+    python3 formal/prove.py --dsa
 fi
 if [ "$mode" = "--all" ]; then
     python3 formal/prove.py butterfly ibutterfly bmul
     python3 formal/prove.py red24 --netlist
     python3 formal/prove.py --fuse
     python3 formal/prove.py --fuse --netlist
+    python3 formal/prove.py --dsa --netlist
+    python3 formal/prove.py --dsa --control
 fi
 
 echo "== layer 5: the constant-time lint and the code audit, of the kernels and the Rust host"

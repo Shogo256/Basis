@@ -12,6 +12,12 @@
  * any X < 2^46 under 2q with no intermediate above 2^46. Every value below
  * is an integer under 2^53, so binary64 holds it exactly (bounds per line).
  *
+ * Every comparison is of integers against an integer. In fixed point with
+ * no fraction bits, as the circuit and the fixed-point interpreter compute
+ * (64.0), a literal is rounded to the nearest integer, half away from zero:
+ * `Q1 > 43.5` would there be `Q1 > 44`, and mean another thing. (It did,
+ * until a formal proof of the circuit found it.)
+ *
  * Rules this file keeps (checked by `rhoc --constant-time`):
  *   - no `/` or `|` by anything but a constant, and every such constant a
  *     power of two: no division is left in the machine code;
@@ -85,11 +91,11 @@ quot_88:{ R
 }
 high_88:{ R
     (quot_88 R) → Q1
-    (Q1 - (44.0 × (ind (Q1 > 43.5)))) → =
+    (Q1 - (44.0 × (ind (Q1 >= 44.0)))) → =
 }
 low_88:{ R
     (quot_88 R) → Q1
-    ((R - (Q1 × 190464.0)) - (ind (Q1 > 43.5))) → =
+    ((R - (Q1 × 190464.0)) - (ind (Q1 >= 44.0))) → =
 }
 
 /* The same for 2γ2 = 523776 (ML-DSA-65 and -87): M = ⌊2^47 / 523776⌋ =
@@ -100,11 +106,40 @@ quot_32:{ R
 }
 high_32:{ R
     (quot_32 R) → Q1
-    (Q1 - (16.0 × (ind (Q1 > 15.5)))) → =
+    (Q1 - (16.0 × (ind (Q1 >= 16.0)))) → =
 }
 low_32:{ R
     (quot_32 R) → Q1
-    ((R - (Q1 × 523776.0)) - (ind (Q1 > 15.5))) → =
+    ((R - (Q1 × 523776.0)) - (ind (Q1 >= 16.0))) → =
+}
+
+/* Algorithm 39 as Sign calls it, MakeHint(-ct0, w - cs2 + ct0): with
+   W = w - cs2 and C = ct0, r + z = W, so the hint is whether HighBits of
+   W + C and of W differ. W, C ∈ [0, q). */
+makehint_88:{ W C
+    (high_88 W) → H0
+    (high_88 (red_sub (W + C))) → H1
+    ((ind (H1 > H0)) + (ind (H0 > H1))) → =
+}
+makehint_32:{ W C
+    (high_32 W) → H0
+    (high_32 (red_sub (W + C))) → H1
+    ((ind (H1 > H0)) + (ind (H0 > H1))) → =
+}
+
+/* Algorithm 40: r1 moved up (r0 > 0) or down where the hint H is 1, mod
+   m = (q - 1) / 2γ2 (44 or 16). R ∈ [0, q). */
+usehint_88:{ H R
+    (high_88 R) → R1
+    (low_88 R) → R0
+    ((R1 + (H × (ind (R0 > 0.0)))) - (H × (ind (R0 <= 0.0)))) → V
+    ((V + (44.0 × (ind (V < 0.0)))) - (44.0 × (ind (V >= 44.0)))) → =
+}
+usehint_32:{ H R
+    (high_32 R) → R1
+    (low_32 R) → R0
+    ((R1 + (H × (ind (R0 > 0.0)))) - (H × (ind (R0 <= 0.0)))) → V
+    ((V + (16.0 × (ind (V < 0.0)))) - (16.0 × (ind (V >= 16.0)))) → =
 }
 
 /* |x mod± q| for x ∈ [0, q): the distance to the nearer multiple of q. */

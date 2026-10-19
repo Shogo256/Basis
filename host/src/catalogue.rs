@@ -228,15 +228,7 @@ fn dsa_matvec(k: usize, l: usize) -> Vec<String> {
 }
 
 fn dsa_usehint(rows: usize, g: u32) -> Vec<String> {
-    let m: u32 = if g == 88 { 44 } else { 16 };
-    vec![
-        declare("H", &[rows, 256]),
-        declare("R", &[rows, 256]),
-        format!("    (high_{g} R) → R1"),
-        format!("    (low_{g} R) → R0"),
-        "    ((R1 + (H × (ind (R0 > 0.0)))) - (H × (ind (R0 < 0.5)))) → V".to_string(),
-        format!("    ((V + ({m}.0 × (ind (V < -0.5)))) - ({m}.0 × (ind (V > {})))) → =", m as f64 - 0.5),
-    ]
+    vec![declare("H", &[rows, 256]), declare("R", &[rows, 256]), format!("    (usehint_{g} H R) → =")]
 }
 
 /// Every ML-DSA kernel the three parameter sets use, by name, in the order
@@ -271,13 +263,7 @@ pub fn dsa_catalogue() -> Vec<(String, Vec<String>)> {
         );
         put(
             format!("dsa_makehint{g}_r{k}"),
-            vec![
-                declare("W", &[k, 256]),
-                declare("C", &[k, 256]),
-                format!("    (high_{g} W) → H0"),
-                format!("    (high_{g} (red_sub (W + C))) → H1"),
-                "    ((ind ((H1 - H0) > 0.5)) + (ind ((H0 - H1) > 0.5))) → =".to_string(),
-            ],
+            vec![declare("W", &[k, 256]), declare("C", &[k, 256]), format!("    (makehint_{g} W C) → =")],
         );
         put(format!("dsa_usehint{g}_r{k}"), dsa_usehint(k, g));
         put(format!("dsa_count_r{k}"), dsa_one("H", k, &["    (◇+0 (◇+1 H)) → =".to_string()]));

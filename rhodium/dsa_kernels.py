@@ -144,24 +144,13 @@ def lownorm(rows, g):
 
 
 def makehint(rows, g):
-    """Algorithm 39 as Sign calls it, MakeHint(-ct0, w - cs2 + ct0): with
-    W = w - cs2 and C = ct0, r + z = W, so the hint is whether HighBits of
-    W + C and of W differ."""
-    return [_declare("W", rows, N), _declare("C", rows, N),
-            f"    (high_{g} W) → H0",
-            f"    (high_{g} (red_sub (W + C))) → H1",
-            "    ((ind ((H1 - H0) > 0.5)) + (ind ((H0 - H1) > 0.5))) → ="]
+    """Algorithm 39 as Sign calls it (makehint_g of mldsa.rho)."""
+    return [_declare("W", rows, N), _declare("C", rows, N), f"    (makehint_{g} W C) → ="]
 
 
 def usehint(rows, g):
-    """Algorithm 40: r1 moved up (r0 > 0) or down where the hint is 1, mod
-    m = (q - 1) / 2γ2."""
-    m = {88: 44, 32: 16}[g]
-    return [_declare("H", rows, N), _declare("R", rows, N),
-            f"    (high_{g} R) → R1",
-            f"    (low_{g} R) → R0",
-            "    ((R1 + (H × (ind (R0 > 0.0)))) - (H × (ind (R0 < 0.5)))) → V",
-            f"    ((V + ({m}.0 × (ind (V < -0.5)))) - ({m}.0 × (ind (V > {m - 0.5})))) → ="]
+    """Algorithm 40 (usehint_g of mldsa.rho)."""
+    return [_declare("H", rows, N), _declare("R", rows, N), f"    (usehint_{g} H R) → ="]
 
 
 def norm(rows):

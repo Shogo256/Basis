@@ -11,12 +11,14 @@ on the netlist Yosys synthesises from the circuit (`synth -flatten`, generic
 gates), so the synthesised design is held to the meaning too, not only the
 RTL.
 
-    python3 formal/prove.py [NAME ...] [--netlist] [--control] [--fuse] [--timeout SECONDS]
+    python3 formal/prove.py [NAME ...] [--dsa] [--netlist] [--control] [--fuse] [--timeout SECONDS]
 
 With no name it proves the parts (PARTS), which cover the kernels'
 arithmetic; --control proves each with a meaning one off, which must fail;
 --fuse proves the circuit with its intermediates fused into one stage
-(`rhoc --fuse`).
+(`rhoc --fuse`). --dsa proves ML-DSA's functions (kernels/mldsa.rho,
+DSA_CASES) instead, in 64-bit circuits (`--fixed 64.0`): its products
+reach 2^46.
 """
 
 import argparse
@@ -28,7 +30,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from rhodium import kernels  # noqa: E402
+from rhodium import dsa_kernels, kernels  # noqa: E402
 
 Q = 3329
 
@@ -94,28 +96,91 @@ CASES = {
 # slower for the solver: a product of two free values meets a reduction.
 PARTS = ["red24", "red_sub", "combine", "isum", "ipick", "bsum"]
 
+# ML-DSA (FIPS 204), q = 8380417: each function of kernels/mldsa.rho on one
+# cell, its meaning written with SystemVerilog's % and / on 64-bit integers.
+DQ = "64'sd8380417"
+DCOEFF = lambda *names: [c for n in names for c in (f"{n} >= 0", f"{n} < {DQ}")]
+
+
+def _decompose(g2, part, r="R"):
+    """Algorithm 36's r1 or r0 of `r` for γ2 = g2, from the standard's mod±."""
+    a = 2 * g2
+    r0 = f"((({r} + {g2 - 1}) % {a}) - {g2 - 1})"
+    wrap = f"(({r} - {r0}) == {DQ} - 1)"
+    if part == "high":
+        return f"({wrap} ? 0 : (({r} - {r0}) / {a}))"
+    return f"({wrap} ? ({r0} - 1) : {r0})"
+
+
+def _makehint(g2):
+    """Algorithm 39, MakeHint(-C, W + C): HighBits(W + C) against HighBits(W)."""
+    return f"({_decompose(g2, 'high', f'((W + C) % {DQ})')} != {_decompose(g2, 'high', 'W')}) ? 1 : 0"
+
+
+def _usehint(g2):
+    """Algorithm 40."""
+    m = (8380417 - 1) // (2 * g2)
+    r1, r0 = _decompose(g2, "high"), _decompose(g2, "low")
+    return f"(H == 1 && {r0} > 0) ? (({r1} + 1) % {m}) : ((H == 1) ? (({r1} - 1 + {m}) % {m}) : {r1})"
+
+
+DSA_CASES = {
+    # 2^23 - 8191 = q, so a fold is X less ⌊X / 2^23⌋ q exactly: congruent,
+    # and (from that) under 2^36 for X < 2^46, under 2^27 for X < 2^36 + 2^23,
+    # under 2q for X < 2^27. With red_sub this is red46 in parts; red46
+    # whole, X mod q over all of [0, 2^46), did not finish in 30 min.
+    "fold23": (["X"], ["X >= 0", "X < 64'sd70368744177664"], f"X - (X / 64'sd8388608) * {DQ}"),
+    "red46": (["X"], ["X >= 0", "X < 64'sd70368744177664"], f"X % {DQ}"),
+    "red27": (["X"], ["X >= 0", "X < 64'sd134217728"], f"X % {DQ}"),
+    "red_sub": (["X"], ["X >= 0", f"X < 2 * {DQ}"], f"X % {DQ}"),
+    "combine": (["F", "FP", "T", "U"], DCOEFF("F", "FP", "T") + HALF("U"),
+                f"(U == 0) ? (F + T) % {DQ} : (FP - T + {DQ}) % {DQ}"),
+    "isum": (["F", "FP", "U"], DCOEFF("F", "FP") + HALF("U"),
+             f"(U == 0) ? (F + FP) % {DQ} : (F - FP + {DQ}) % {DQ}"),
+    "ipick": (["R", "ZR", "U"], DCOEFF("R", "ZR") + HALF("U"), "(U == 0) ? R : ZR"),
+    "p2r_high": (["R"], DCOEFF("R"), "(R - (((R + 4095) % 8192) - 4095)) / 8192"),
+    "p2r_low": (["R"], DCOEFF("R"), "((R + 4095) % 8192) - 4095"),
+    "high_88": (["R"], DCOEFF("R"), _decompose(95232, "high")),
+    "low_88": (["R"], DCOEFF("R"), _decompose(95232, "low")),
+    "high_32": (["R"], DCOEFF("R"), _decompose(261888, "high")),
+    "low_32": (["R"], DCOEFF("R"), _decompose(261888, "low")),
+    "makehint_88": (["W", "C"], DCOEFF("W", "C"), _makehint(95232)),
+    "makehint_32": (["W", "C"], DCOEFF("W", "C"), _makehint(261888)),
+    "usehint_88": (["H", "R"], HALF("H") + DCOEFF("R"), _usehint(95232)),
+    "usehint_32": (["H", "R"], HALF("H") + DCOEFF("R"), _usehint(261888)),
+    "centred": (["X"], DCOEFF("X"), f"(X > 64'sd4190208) ? ({DQ} - X) : X"),
+}
+
+# red46 whole is named explicitly, as butterfly is for ML-KEM: fold23 and
+# red_sub cover it.
+DSA_PARTS = [name for name in DSA_CASES if name != "red46"]
+
+# Set by --dsa: which functions, from which file, at which width.
+FAMILY = {"cases": CASES, "definitions": kernels.DEFINITIONS, "width": 32}
+
 
 def program(name):
-    inputs = CASES[name][0]
+    inputs = FAMILY["cases"][name][0]
     decls = "\n".join(f"    {i}:◯ □ 1 1" for i in inputs)
-    return (kernels.DEFINITIONS.read_text(encoding="utf-8")
+    return (FAMILY["definitions"].read_text(encoding="utf-8")
             + f"{{\n{decls}\n    ({name} {' '.join(inputs)}) → =\n}}\n")
 
 
 def wrapper(name, latency, control=False):
-    inputs, assumptions, meaning = CASES[name]
+    inputs, assumptions, meaning = FAMILY["cases"][name]
+    w = FAMILY["width"]
     if control:
         # A meaning one off: the property must fail, or it checks nothing.
         meaning = f"({meaning}) + 1"
     lines = [f"// {name}: one cell in, and the cell out is what {name} means.",
              "module prop (input logic clk);"]
     for i in inputs:
-        lines.append(f"  (* anyconst *) logic signed [31:0] v_{i};")
+        lines.append(f"  (* anyconst *) logic signed [{w - 1}:0] v_{i};")
         lines.append(f"  longint {i};")
         lines.append(f"  assign {i} = v_{i};")
     lines += [
         "  logic rst, in_valid, out_valid, out_converged, seen;",
-        "  logic signed [31:0] out_OUTPUT;",
+        f"  logic signed [{w - 1}:0] out_OUTPUT;",
         "  longint out_sweeps, want;",
         "  logic [6:0] t;",
         "  initial t = 0;",
@@ -144,7 +209,7 @@ def prepare(name, work, netlist, control=False, fuse=False):
     work.mkdir(parents=True, exist_ok=True)
     (work / f"{name}.rho").write_text(program(name), encoding="utf-8")
     run = subprocess.run([kernels.rhoc(), str(work / f"{name}.rho"), "-o", str(work / f"{name}.so"),
-                          "--emit-sv", str(work / "sv"), "--fixed", "32.0"] + (["--fuse"] if fuse else []),
+                          "--emit-sv", str(work / "sv"), "--fixed", f"{FAMILY['width']}.0"] + (["--fuse"] if fuse else []),
                          capture_output=True, text=True)
     if run.returncode != 0:
         raise RuntimeError(run.stdout + run.stderr)
@@ -178,7 +243,8 @@ prep -top prop
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("names", nargs="*", default=PARTS)
+    parser.add_argument("names", nargs="*")
+    parser.add_argument("--dsa", action="store_true", help="ML-DSA's functions, in 64-bit circuits")
     parser.add_argument("--netlist", action="store_true", help="prove the synthesised netlist instead of the RTL")
     parser.add_argument("--timeout", type=int, default=None)
     parser.add_argument("--control", action="store_true",
@@ -186,9 +252,12 @@ def main():
     parser.add_argument("--fuse", action="store_true", help="prove the fused circuit (rhoc --fuse)")
     parser.add_argument("--work", default=str(ROOT / "build" / "formal"))
     args = parser.parse_args()
+    if args.dsa:
+        FAMILY.update(cases=DSA_CASES, definitions=dsa_kernels.DEFINITIONS, width=64)
+    names = args.names or (DSA_PARTS if args.dsa else PARTS)
     failed = 0
-    for name in args.names:
-        work = pathlib.Path(args.work) / (name + ("-fused" if args.fuse else "") + ("-netlist" if args.netlist else "")
+    for name in names:
+        work = pathlib.Path(args.work) / (("dsa-" if args.dsa else "") + name + ("-fused" if args.fuse else "") + ("-netlist" if args.netlist else "")
                                           + ("-control" if args.control else ""))
         sby = prepare(name, work, args.netlist, args.control, args.fuse)
         t0 = time.time()
