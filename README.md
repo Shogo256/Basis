@@ -58,7 +58,7 @@ assert dsa.verify(pk, b"message", sig, b"context")
 | `rhodium/tables.py` | The public tables: for each NTT layer its row of ζ (in forward and in inverse order), of partners and of halves; the pair, parity and γ tables |
 | `kernels/mldsa.rho` | ML-DSA's functions: the reductions `red_sub`, `fold23`, `red46`, `red27`; the NTT's `combine`, `butterfly`, `layer` and inverse `isum`, `ipick`, `ibutterfly`, `ilayer`; `p2r_high`, `p2r_low`; the high and low bits for each γ2; both hints; `centred` |
 | `rhodium/dsa_kernels.py` | ML-DSA's 59 kernels and its tables, as `kernels.py` and `tables.py` are for ML-KEM |
-| `host/` | The product host, in Rust, for both: the same algorithms on the same kernels, which `build.rs` compiles with the constant-time rules enforced; tests against ACVP, OpenSSL and the Python hosts' programs and tables, threads at once; `bench` and `dudect` |
+| `host/` | The product host, in Rust, for both: the same algorithms on the same kernels, which `build.rs` compiles with the constant-time rules enforced and links into the crate as static libraries; tests against ACVP, OpenSSL and the Python hosts' programs and tables, threads at once; `bench` and `dudect` |
 | `rhodium/mlkem.py` | The verification host, in Python: K-PKE and ML-KEM (Algorithms 13–21), the input checks of 7.2 and 7.3, on a ρ core or on the reference |
 | `rhodium/mldsa.py` | The verification host for ML-DSA: Algorithms 1–8 of FIPS 204 with pre-hashing, on a ρ core or on the reference |
 | `rhodium/reference.py`, `rhodium/dsa_reference.py` | FIPS 203 and FIPS 204 transcribed line by line in Python integers: the oracles, sharing nothing with the kernels |
@@ -427,9 +427,11 @@ to SHAKE (Â, the mask, the hashes), which both do alike.
   instantiated (its range's ends overflowed an i64).
 - **The product host is Rust**, of the two §6 leaves open, as the one more
   easily shipped; SPARK's proofs of information flow are not had. Its
-  kernels are loaded at run time from the directory `build.rs` compiled
-  them into (`Kernels::load` takes another), not linked in: every kernel
-  exports the same symbols.
+  kernels are linked into the crate, each a static library whose symbols
+  rhoc prefixed with the kernel's name (`--emit-static`, `--symbol-prefix`;
+  unprefixed, every kernel exports the same ones), so a program built on it
+  needs no file at run time; `Kernels::load` still takes kernels from shared
+  libraries in a directory.
 - **ML-DSA is in binary64**, not in the 64-bit integer mode §2 and §8 put
   before it: the folds of `red46` keep every value of its arithmetic an
   integer under 2^53 (see above). The mode would still be what a 64-bit

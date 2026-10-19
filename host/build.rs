@@ -7,6 +7,13 @@
 //! scratch kept between calls, so that a call leaves its secrets on the
 //! stack only, where `rho_kernel_zeroize` reaches them.
 //!
+//! Each kernel becomes a static library whose symbols are prefixed
+//! `rhodium_NAME_` (rhoc's `--symbol-prefix`; every kernel would otherwise
+//! export the same names), linked into the crate: what depends on it needs
+//! no file at run time. The table of them, `kernels.rs` in OUT_DIR, is
+//! included by src/kernels.rs. The shared libraries are kept beside them
+//! for `Kernels::load`.
+//!
 //! rhoc is $RHOC, else `rhoc` on the path, else the ρ checkout beside this
 //! one. RHODIUM_PORTABLE=1 builds the kernels for any x86-64 instead of
 //! this machine.
@@ -81,16 +88,18 @@ fn main() {
                 let Some((name, text, public)) = queue.lock().unwrap().next() else { break };
                 let rho = out.join(format!("{name}.rho"));
                 let so = out.join(format!("{name}.so"));
+                let lib = out.join(format!("librhodium_{name}.a"));
                 std::fs::write(&rho, text).unwrap();
                 let mut cmd = Command::new(&rhoc);
-                cmd.arg(&rho).arg("-o").arg(&so);
+                cmd.arg(&rho).arg("-o").arg(&so).arg("--emit-static").arg(&lib);
+                cmd.args(["--symbol-prefix", &format!("rhodium_{name}")]);
                 cmd.args(["--threads", "1", "--constant-time", "--public", *public, "--explain"]);
                 if portable {
                     cmd.arg("--portable");
                 }
                 let run = cmd.output().unwrap();
                 let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
-                if !run.status.success() || !so.is_file() {
+                if !run.status.success() || !so.is_file() || !lib.is_file() {
                     failures.lock().unwrap().push(format!("{name}: rhoc failed\n{said}"));
                 } else if !said.contains("and 0 KB kept between calls") {
                     failures.lock().unwrap().push(format!("{name}: keeps scratch between calls\n{said}"));
@@ -101,4 +110,24 @@ fn main() {
     let failures = failures.into_inner().unwrap();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     println!("cargo:rustc-env=RHODIUM_KERNEL_DIR={}", out.display());
+    println!("cargo:rustc-link-search=native={}", out.display());
+    let mut externs = String::new();
+    let mut entries = String::new();
+    for (name, _, _) in &work {
+        println!("cargo:rustc-link-lib=static=rhodium_{name}");
+        externs.push_str(&format!(
+            "    fn rhodium_{name}_exec_spaces(spaces: *const *mut f64);\n    \
+             fn rhodium_{name}_metadata() -> *const c_char;\n    fn rhodium_{name}_zeroize();\n"
+        ));
+        entries.push_str(&format!(
+            "    Linked {{ name: \"{name}\", exec: rhodium_{name}_exec_spaces, \
+             metadata: rhodium_{name}_metadata, zeroize: rhodium_{name}_zeroize }},\n"
+        ));
+    }
+    let table = format!(
+        "// Written by build.rs: the kernels linked into this crate.\n\
+         extern \"C\" {{\n{externs}}}\n\n\
+         static LINKED: &[Linked] = &[\n{entries}];\n"
+    );
+    std::fs::write(PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("kernels.rs"), table).unwrap();
 }

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The compiled ρ kernels, loaded and called through their C ABI.
+//! The compiled ρ kernels, called through their C ABI.
 //!
-//! A kernel is a shared library exporting `rho_kernel_exec_spaces`, which
+//! The kernels build.rs compiled are linked into the crate, each under
+//! symbols of its own (`rhodium_NAME_exec_spaces`, ...); `Kernels::load`
+//! takes others from shared libraries instead. A kernel exports
+//! `rho_kernel_exec_spaces` (or so prefixed), which
 //! takes one pointer per space in the order `rho_kernel_metadata` lists
 //! them: the inputs and the tables, OUTPUT, and null for each intermediate,
 //! which the kernel then keeps on its own stack. build.rs checked that no
@@ -42,13 +45,24 @@ pub struct Kernel {
     slots: Vec<Slot>,
     /// None when the kernel is reentrant.
     lock: Option<std::sync::Mutex<()>>,
-    // Kept last so the library outlives the function pointers above.
-    _library: libloading::Library,
+    // Kept last so the library outlives the function pointers above; None
+    // when the kernel is linked in.
+    _library: Option<libloading::Library>,
 }
 
-// The function pointers are into a library this struct owns; the table
-// pointers are into `Kernels::tables`, which is never written after load
-// and lives as long as every kernel; a call of a kernel that is not
+/// A kernel linked into the crate.
+struct Linked {
+    name: &'static str,
+    exec: Exec,
+    metadata: Metadata,
+    zeroize: Zeroize,
+}
+
+include!(concat!(env!("OUT_DIR"), "/kernels.rs"));
+
+// The function pointers are into the crate or a library this struct
+// owns; the table pointers are into `Kernels::tables`, which is never
+// written after load and lives as long as every kernel; a call of a kernel that is not
 // reentrant holds the kernel's lock.
 unsafe impl Send for Kernel {}
 unsafe impl Sync for Kernel {}
@@ -60,12 +74,29 @@ impl Kernel {
         // SAFETY: the library is a ρ kernel built by build.rs (or given by
         // the caller as one); loading it runs no initialiser of ours.
         let library = unsafe { libloading::Library::new(path) }.map_err(|e| fail(e.to_string()))?;
-        let (exec, zeroize, meta) = unsafe {
+        let (exec, zeroize, metadata) = unsafe {
             let exec: Exec = *library.get::<Exec>(b"rho_kernel_exec_spaces\0").map_err(|e| fail(e.to_string()))?;
             let zeroize: Zeroize = *library.get::<Zeroize>(b"rho_kernel_zeroize\0").map_err(|e| fail(e.to_string()))?;
             let metadata: Metadata = *library.get::<Metadata>(b"rho_kernel_metadata\0").map_err(|e| fail(e.to_string()))?;
-            (exec, zeroize, CStr::from_ptr(metadata()).to_string_lossy().to_string())
+            (exec, zeroize, metadata)
         };
+        let mut kernel = Kernel::bind(name, exec, metadata, zeroize, tables).map_err(fail)?;
+        kernel._library = Some(library);
+        Ok(kernel)
+    }
+
+    /// A kernel from its three entry points, its spaces read from its
+    /// metadata and its tables bound.
+    fn bind(
+        name: String,
+        exec: Exec,
+        metadata: Metadata,
+        zeroize: Zeroize,
+        tables: &BTreeMap<String, Box<[f64]>>,
+    ) -> Result<Kernel, String> {
+        let fail = |what: String| format!("{name}: {what}");
+        // SAFETY: a ρ kernel's metadata is a static NUL-terminated string.
+        let meta = unsafe { CStr::from_ptr(metadata()) }.to_string_lossy().to_string();
         let meta: serde_json::Value = serde_json::from_str(&meta).map_err(|e| fail(e.to_string()))?;
         if meta["precision"] != "f64" {
             return Err(fail("not a binary64 kernel".to_string()));
@@ -87,7 +118,7 @@ impl Kernel {
             slots.push(slot);
         }
         let lock = (!reentrant).then(|| std::sync::Mutex::new(()));
-        Ok(Kernel { name, exec, zeroize, slots, lock, _library: library })
+        Ok(Kernel { name, exec, zeroize, slots, lock, _library: None })
     }
 
     /// Run the kernel on its data inputs, by name, into `out`.
@@ -147,10 +178,7 @@ impl Kernels {
     /// Load every `NAME.so` in `dir`; a kernel whose name starts `dsa_` is
     /// ML-DSA's and reads ML-DSA's tables, any other ML-KEM's.
     pub fn load(dir: &Path) -> Result<Kernels, String> {
-        let boxed = |rows: BTreeMap<String, Vec<f64>>| -> BTreeMap<String, Box<[f64]>> {
-            rows.into_iter().map(|(name, row)| (name, row.into_boxed_slice())).collect()
-        };
-        let tables = [boxed(tables::rows()), boxed(tables::dsa_rows())];
+        let tables = Kernels::tables();
         let mut kernels = BTreeMap::new();
         let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         for entry in entries {
@@ -164,9 +192,25 @@ impl Kernels {
         Ok(Kernels { kernels, _tables: tables })
     }
 
-    /// The kernels build.rs compiled for this crate.
+    /// The kernels build.rs compiled and linked into this crate.
     pub fn bundled() -> Result<Kernels, String> {
-        Kernels::load(Path::new(env!("RHODIUM_KERNEL_DIR")))
+        let tables = Kernels::tables();
+        let mut kernels = BTreeMap::new();
+        for linked in LINKED {
+            let dsa = linked.name.starts_with("dsa_");
+            let kernel =
+                Kernel::bind(linked.name.to_string(), linked.exec, linked.metadata, linked.zeroize, &tables[usize::from(dsa)])?;
+            kernels.insert(kernel.name.clone(), kernel);
+        }
+        Ok(Kernels { kernels, _tables: tables })
+    }
+
+    /// ML-KEM's tables, then ML-DSA's.
+    fn tables() -> [BTreeMap<String, Box<[f64]>>; 2] {
+        let boxed = |rows: BTreeMap<String, Vec<f64>>| -> BTreeMap<String, Box<[f64]>> {
+            rows.into_iter().map(|(name, row)| (name, row.into_boxed_slice())).collect()
+        };
+        [boxed(tables::rows()), boxed(tables::dsa_rows())]
     }
 
     pub fn get(&self, name: &str) -> &Kernel {

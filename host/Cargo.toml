@@ -7,7 +7,8 @@ license = "AGPL-3.0-only"
 publish = false
 
 # The kernels are compiled by rhoc (build.rs) from ../kernels/mlkem.rho, as
-# rhodium/kernels.py compiles them, and loaded at run time.
+# rhodium/kernels.py compiles them, and linked in as static libraries;
+# libloading is for Kernels::load, which takes others from a directory.
 [dependencies]
 getrandom = "0.2"
 libloading = "0.8"
