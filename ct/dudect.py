@@ -25,9 +25,10 @@ import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from rhodium import kernels  # noqa: E402
+from rhodium import dsa_kernels, kernels  # noqa: E402
 
 Q = 3329
+DQ = 8380417
 BATCH = 64  # as in ct/dudect.c
 
 # kernel: (secret inputs, value range of each: q for coefficients, else 2^d)
@@ -39,6 +40,19 @@ SECRETS = {
     "compress_d10_k3": {"X": Q},
     "compress_d1_k1": {"X": Q},
     "decompress_d10_k3": {"Y": 1 << 10},
+    "add_k3": {"A": Q, "B": Q},
+    # ML-DSA (FIPS 204): s1 and t0 through the NTTs, the mask y through the
+    # matrix product, w through HighBits, LowBits and the hint, z's norm.
+    "dsa_ntt_r4": {"F": DQ},
+    "dsa_intt_r4": {"F": DQ},
+    "dsa_pmul_r4": {"S": DQ},
+    "dsa_matvec_k4_l4": {"V0": DQ, "V1": DQ, "V2": DQ, "V3": DQ},
+    "dsa_add_r4": {"A": DQ, "B": DQ},
+    "dsa_p2rlow_r4": {"R": DQ},
+    "dsa_high88_r4": {"R": DQ},
+    "dsa_lownorm88_r4": {"R": DQ},
+    "dsa_makehint88_r4": {"W": DQ, "C": DQ},
+    "dsa_norm_r4": {"X": DQ},
 }
 
 
@@ -59,14 +73,16 @@ def welch(a, b):
 
 
 def test(name, n, lib, rng, same=False):
-    k = kernels.kernel(name)
+    dsa = name.startswith("dsa_")
+    k = (dsa_kernels if dsa else kernels).kernel(name)
     secrets = SECRETS[name]
+    top = DQ if dsa else Q
     table = k._table
     # Public data inputs (the matrix A of matvec) are drawn once and fixed.
     keep = []
     for space, (slot, cells) in k.inputs.items():
         if space not in secrets:
-            buf = rng.integers(0, Q, cells).astype(np.float64)
+            buf = rng.integers(0, top, cells).astype(np.float64)
             keep.append(buf)
             table[slot] = buf.ctypes.data
     slots, batch, fixed, cells, bounds = [], [], [], [], []

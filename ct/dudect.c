@@ -15,7 +15,15 @@
  * with both classes given the same value.)
  *
  * With `same` set, class 1 gets the fixed value too: an A/A run, whose t is
- * what this machine and this loop produce when nothing differs. */
+ * what this machine and this loop produce when nothing differs.
+ *
+ * The preparation does the same work for both classes. It once drew a
+ * random value only for class 1 (`next() % bound`, a division the compiler
+ * put behind a branch on the class), and that alone made the calls of
+ * class 1 measure slower afterwards: |t| up to 30 on a 800-cycle kernel
+ * whose code has no branch, gone with the same work for both (a C driver of
+ * the same kernel showed none either). Now every cell draws its random
+ * value and picks between it and the fixed one with a mask. */
 #include <stdint.h>
 #include <string.h>
 #include <x86intrin.h>
@@ -43,9 +51,15 @@ void measure(exec_fn exec, void **table, long nsecrets, const long *secrets, dou
         for (long i = start; i < end; i++)
             for (long s = 0; s < nsecrets; s++) {
                 double *in = batch[s] + (i - start) * cells[s];
+                uint64_t keep = 0 - (uint64_t)(classes[i] == 0 || same);
                 for (long c = 0; c < cells[s]; c++) {
-                    double r = (double)(next() % (uint64_t)bound[s]);
-                    in[c] = (classes[i] == 0 || same) ? fixed[s][c] : r;
+                    double r = (double)(next() % (uint64_t)bound[s]), f = fixed[s][c], v;
+                    uint64_t rb, fb, vb;
+                    memcpy(&rb, &r, 8);
+                    memcpy(&fb, &f, 8);
+                    vb = (fb & keep) | (rb & ~keep);
+                    memcpy(&v, &vb, 8);
+                    in[c] = v;
                 }
             }
         for (long i = start; i < end; i++) {

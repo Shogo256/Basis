@@ -22,6 +22,11 @@
 //! `--same` runs A/A: class 1 gets class 0's input, which shows the t this
 //! machine and this loop give when nothing differs.
 //!
+//! The preparation does the same work for both classes: every call's slot
+//! receives the fixed input and the other one, and a mask picks between
+//! them (ct/dudect.c found that preparing class 1 alone, with more work,
+//! made its calls measure slower afterwards).
+//!
 //!     dudect [--n N] [--same] [rejection|key|matrix ...]
 //!
 //! x86-64 only (rdtscp).
@@ -58,6 +63,14 @@ fn welch(a: &[f64], b: &[f64]) -> f64 {
 
 /// Writes a call's key and ciphertext for its class.
 type Inputs<'a> = dyn FnMut(u8, &mut [u8], &mut [u8]) + 'a;
+
+/// `dst` = `fixed` where `keep`, else `other`, byte by byte with a mask.
+fn pick(dst: &mut [u8], fixed: &[u8], other: &[u8], keep: bool) {
+    let mask = 0u8.wrapping_sub(u8::from(keep));
+    for ((d, f), o) in dst.iter_mut().zip(fixed).zip(other) {
+        *d = (f & mask) | (o & !mask);
+    }
+}
 
 /// Time one decapsulation per class in `classes`, in order; `inputs`
 /// writes each call's key and ciphertext, a batch ahead.
@@ -126,15 +139,13 @@ fn main() {
         let cycles = match test.as_str() {
             "rejection" => {
                 let mut r = Rng(rng.next() | 1);
+                let mut random = vec![0u8; ct.len()];
                 let mut inputs = |class: u8, d: &mut [u8], c: &mut [u8]| {
                     d.copy_from_slice(&dk);
-                    if class == 0 || same {
-                        c.copy_from_slice(&ct);
-                    } else {
-                        for b in c.iter_mut() {
-                            *b = r.next() as u8;
-                        }
+                    for b in random.iter_mut() {
+                        *b = r.next() as u8;
                     }
+                    pick(c, &ct, &random, class == 0 || same);
                 };
                 measure(&kem, &classes, &mut inputs, dk.len(), ct.len())
             }
@@ -152,14 +163,10 @@ fn main() {
                     .collect();
                 let mut r = Rng(rng.next() | 1);
                 let mut inputs = |class: u8, d: &mut [u8], c: &mut [u8]| {
-                    let pick = (r.next() % 256) as usize;
-                    if class == 0 || same {
-                        d.copy_from_slice(&dk);
-                        c.copy_from_slice(&ct);
-                    } else {
-                        d.copy_from_slice(&others[pick].0);
-                        c.copy_from_slice(&others[pick].1);
-                    }
+                    let other = &others[(r.next() % 256) as usize];
+                    let keep = class == 0 || same;
+                    pick(d, &dk, &other.0, keep);
+                    pick(c, &ct, &other.1, keep);
                 };
                 measure(&kem, &classes, &mut inputs, dk.len(), ct.len())
             }
