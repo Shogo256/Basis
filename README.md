@@ -103,6 +103,10 @@ python3 formal/prove.py red24 && python3 formal/prove.py --dsa
 ```
 
 ```bash
+lean formal/lean/Red46.lean && rocq compile formal/rocq/NttLayers.v
+```
+
+```bash
 python3 ct/audit.py && python3 ct/dudect.py
 ```
 
@@ -383,6 +387,37 @@ CPU at the `powersave` governor's 0.8 GHz, where ML-KEM-768's Encaps takes
 
 1.3 to 1.8 times OpenSSL's, where ML-KEM is six: ML-DSA's time goes mostly
 to SHAKE (Â, the mask, the hashes), which both do alike.
+
+## Proofs in Lean and Rocq (M7, begun)
+
+The specification's M7 proves the arithmetic in a proof assistant, where
+layer 4 checks circuits with a solver. Two pieces are done, for ML-DSA, each
+for every input, with the provers' core libraries alone (Lean 4.30, Rocq
+9.1):
+
+- `formal/lean/Red46.lean`: `kernels/mldsa.rho`'s `fold23`, `red46`,
+  `red27`, `red_sub`, `combine` and `butterfly`, transcribed over the
+  naturals and integers. `red46 X = X mod q` for every X < 2^46, which the
+  solver did not finish in 30 minutes, and `red27` on [0, 2^27); each fold's
+  bounds as the file's comments give them, and that no intermediate exceeds
+  its input (so every value is an integer under 2^53, which binary64 holds
+  exactly: the step from these naturals to the kernel's doubles); ζ·w < 2^46
+  for ζ, w < q; and the butterfly's two halves, w + ζ·w' and w - ζ·w' mod q.
+  Under a second.
+- `formal/rocq/NttLayers.v`: the kernels run a layer of the NTT as one sweep,
+  each cell finding its partner, its half and its ζ in the PARTNER, UPPER
+  and ZETA rows (`build_tables`); FIPS 204 runs nested loops over blocks.
+  Every cell of every one of the eight forward layers takes the inputs and
+  the ζ that Algorithm 41's loops give it, and every cell of the eight
+  inverse layers those of Algorithm 42, by computation. Under a second.
+
+Together: each layer of the forward NTT the kernels compute is Algorithm
+41's, mod q. Each file was checked to fail with its subject changed (a fold
+fewer, q off by two, the `+ q` dropped from the upper half; a ζ or a partner
+taken from the wrong place). Not yet proved: the inverse butterfly's
+arithmetic, ML-KEM's reductions (`red24` is checked over all 2^24 inputs by
+`exhaust.rs`), the bounds through a whole transform, and the step from the
+transcriptions to `rhoc`'s output, which layers 1–3 test and do not prove.
 
 ## Where it departs from the specification
 
