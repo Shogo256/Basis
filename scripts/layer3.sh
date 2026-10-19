@@ -13,6 +13,7 @@ for json in build/trace/*.json; do
         check/target/release/threeway build/trace "$kernel" || status=1
     else
         check/target/release/threeway build/trace "$kernel" --circuit "build/circuit/$kernel" || status=1
+        check/target/release/threeway build/trace "$kernel" --circuit "build/circuit-fused/$kernel" --fuse || status=1
     fi
 done
 python3 -m rhodium.jaxcheck build/trace build/jax || status=1

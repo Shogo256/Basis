@@ -9,9 +9,10 @@
 //!   computes) against the interpreter in binary64: every value is an
 //!   integer under 2^29, so both must give the same integers;
 //! - with `--circuit DIR`, the circuit (`--fixed 32.0`, built once by
-//!   Verilator) against the fixed-point interpreter.
+//!   Verilator) against the fixed-point interpreter; with `--fuse`, the
+//!   circuit with its intermediates fused into their readers' stages.
 //!
-//!     threeway TRACE_DIR KERNEL [--circuit DIR] [--limit N]
+//!     threeway TRACE_DIR KERNEL [--circuit DIR [--fuse]] [--limit N]
 
 use rho_lang::ast::Statement;
 use rho_lang::codegen::sv;
@@ -101,15 +102,17 @@ fn simulate_again(dir: &Path, port_inputs: &[Vec<f64>]) -> Vec<f64> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let usage = "threeway TRACE_DIR KERNEL [--circuit DIR] [--limit N]";
+    let usage = "threeway TRACE_DIR KERNEL [--circuit DIR [--fuse]] [--limit N]";
     let (dir, kernel) = (PathBuf::from(args.get(1).expect(usage)), args.get(2).expect(usage).clone());
     let mut circuit_dir: Option<PathBuf> = None;
     let mut limit = usize::MAX;
+    let mut fuse = false;
     let mut rest = args[3..].iter();
     while let Some(flag) = rest.next() {
         match flag.as_str() {
             "--circuit" => circuit_dir = Some(PathBuf::from(rest.next().expect(usage))),
             "--limit" => limit = rest.next().expect(usage).parse().expect(usage),
+            "--fuse" => fuse = true,
             _ => panic!("{usage}"),
         }
     }
@@ -125,7 +128,8 @@ fn main() {
     }
 
     let circuit = circuit_dir.as_ref().map(|_| {
-        sv::emit(&block, 0.0, None, sv::Numbers::Fixed { width: 32, frac: 0 })
+        let emit = if fuse { sv::emit_fused } else { sv::emit };
+        emit(&block, 0.0, None, sv::Numbers::Fixed { width: 32, frac: 0 })
             .unwrap_or_else(|e| panic!("{kernel}: the circuit was refused: {e}"))
     });
 
@@ -171,7 +175,11 @@ fn main() {
         }
     }
     let circuit_part = match &circuit {
-        Some(c) => format!(", circuit = fixed {circuit_ok}/{calls} ({cycles} clocks a call, latency {})", c.latency),
+        Some(c) => format!(
+            ", circuit{} = fixed {circuit_ok}/{calls} ({cycles} clocks a call, latency {})",
+            if fuse { " (fused)" } else { "" },
+            c.latency
+        ),
         None => String::new(),
     };
     println!("{kernel}: {calls} calls, kernel = interpreter {so_ok}/{calls}, fixed = binary64 {fixed_ok}/{calls}{circuit_part}");

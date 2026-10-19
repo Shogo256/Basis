@@ -24,6 +24,8 @@ fi
 if [ "$mode" = "--all" ]; then
     python3 formal/prove.py butterfly ibutterfly bmul
     python3 formal/prove.py red24 --netlist
+    python3 formal/prove.py --fuse
+    python3 formal/prove.py --fuse --netlist
 fi
 
 echo "== layer 5: the constant-time lint and the code audit"

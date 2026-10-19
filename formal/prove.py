@@ -11,10 +11,12 @@ on the netlist Yosys synthesises from the circuit (`synth -flatten`, generic
 gates), so the synthesised design is held to the meaning too, not only the
 RTL.
 
-    python3 formal/prove.py [NAME ...] [--netlist] [--control] [--timeout SECONDS]
+    python3 formal/prove.py [NAME ...] [--netlist] [--control] [--fuse] [--timeout SECONDS]
 
 With no name it proves the parts (PARTS), which cover the kernels'
-arithmetic; --control proves each with a meaning one off, which must fail.
+arithmetic; --control proves each with a meaning one off, which must fail;
+--fuse proves the circuit with its intermediates fused into one stage
+(`rhoc --fuse`).
 """
 
 import argparse
@@ -138,11 +140,12 @@ def wrapper(name, latency, control=False):
     return "\n".join(lines) + "\n"
 
 
-def prepare(name, work, netlist, control=False):
+def prepare(name, work, netlist, control=False, fuse=False):
     work.mkdir(parents=True, exist_ok=True)
     (work / f"{name}.rho").write_text(program(name), encoding="utf-8")
     run = subprocess.run([kernels.rhoc(), str(work / f"{name}.rho"), "-o", str(work / f"{name}.so"),
-                          "--emit-sv", str(work / "sv"), "--fixed", "32.0"], capture_output=True, text=True)
+                          "--emit-sv", str(work / "sv"), "--fixed", "32.0"] + (["--fuse"] if fuse else []),
+                         capture_output=True, text=True)
     if run.returncode != 0:
         raise RuntimeError(run.stdout + run.stderr)
     rtl = work / "sv" / "rho_kernel.sv"
@@ -180,12 +183,14 @@ def main():
     parser.add_argument("--timeout", type=int, default=None)
     parser.add_argument("--control", action="store_true",
                         help="prove a meaning one off instead, which must FAIL")
+    parser.add_argument("--fuse", action="store_true", help="prove the fused circuit (rhoc --fuse)")
     parser.add_argument("--work", default=str(ROOT / "build" / "formal"))
     args = parser.parse_args()
     failed = 0
     for name in args.names:
-        work = pathlib.Path(args.work) / (name + ("-netlist" if args.netlist else "") + ("-control" if args.control else ""))
-        sby = prepare(name, work, args.netlist, args.control)
+        work = pathlib.Path(args.work) / (name + ("-fused" if args.fuse else "") + ("-netlist" if args.netlist else "")
+                                          + ("-control" if args.control else ""))
+        sby = prepare(name, work, args.netlist, args.control, args.fuse)
         t0 = time.time()
         cmd = ["sby", "-f", str(sby)]
         try:
@@ -193,7 +198,8 @@ def main():
             verdict = "PASS" if "DONE (PASS" in run.stdout else "FAIL"
         except subprocess.TimeoutExpired:
             verdict = "TIMEOUT"
-        what = ("netlist" if args.netlist else "RTL") + (", meaning one off" if args.control else "")
+        what = (("fused " if args.fuse else "") + ("netlist" if args.netlist else "RTL")
+                + (", meaning one off" if args.control else ""))
         print(f"{name} ({what}): {verdict} in {time.time() - t0:.0f} s", flush=True)
         failed += verdict != ("FAIL" if args.control else "PASS")
     sys.exit(1 if failed else 0)

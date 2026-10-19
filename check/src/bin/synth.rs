@@ -6,7 +6,9 @@
 //! from ROM, say, rather than 21 rows of pins). Reports the cells and the
 //! clock; the numbers replace the design values of §10.
 //!
-//!     synth KERNEL.rho DIR
+//!     synth KERNEL.rho DIR [--fuse]
+//!
+//! `--fuse` fuses the intermediates into their readers' stages first.
 //!
 //! $YOSYS and $NEXTPNR_ECP5 name the tools, else they are taken from the path.
 
@@ -18,11 +20,12 @@ use std::process::Command;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let usage = "synth KERNEL.rho DIR";
+    let usage = "synth KERNEL.rho DIR [--fuse]";
     let source = std::fs::read_to_string(args.get(1).expect(usage)).unwrap();
     let dir = PathBuf::from(args.get(2).expect(usage));
     let block = parse_rho_program(&source).unwrap();
-    let circuit = sv::emit(&block, 0.0, None, sv::Numbers::Fixed { width: 32, frac: 0 }).unwrap();
+    let emit = if args.get(3).map(String::as_str) == Some("--fuse") { sv::emit_fused } else { sv::emit };
+    let circuit = emit(&block, 0.0, None, sv::Numbers::Fixed { width: 32, frac: 0 }).unwrap();
     sv::write(&circuit, &dir).unwrap();
     let started = std::time::Instant::now();
 
