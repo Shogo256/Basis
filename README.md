@@ -81,7 +81,7 @@ OpenSSL 3.5.5's ML-KEM agrees on keys from the same seed, ciphertexts from the
 same message and the implicit-rejection key of a tampered ciphertext (8 cases
 per parameter set).
 
-**Layer 3, the three targets.** The 180 ACVP cases make 1,971 kernel calls
+**Layer 3, the three targets.** The 180 ACVP cases make 1,872 kernel calls
 over the 33 kernels. On every one, the compiled kernel equals ρ's reference
 interpreter, the interpreter in 32-bit fixed point equals it in binary64, the
 circuit at `--fixed 32.0` (Verilator) equals the fixed-point interpreter, as
