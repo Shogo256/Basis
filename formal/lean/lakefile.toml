@@ -1,0 +1,5 @@
+name = "rhodium"
+defaultTargets = ["Rhodium"]
+
+[[lean_lib]]
+name = "Rhodium"

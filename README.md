@@ -103,7 +103,7 @@ python3 formal/prove.py red24 && python3 formal/prove.py --dsa
 ```
 
 ```bash
-lean formal/lean/Red46.lean && rocq compile formal/rocq/NttLayers.v
+(cd formal/lean && lake build) && rocq compile formal/rocq/NttLayers.v
 ```
 
 ```bash
@@ -395,35 +395,48 @@ to SHAKE (Â, the mask, the hashes), which both do alike. (On battery, at
 the `powersave` governor's 0.8 GHz and before the gather, the Rust host took
 1.3 to 1.8 times OpenSSL's, which ran alongside it.)
 
-## Proofs in Lean and Rocq (M7, begun)
+## Proofs in Lean and Rocq (M7)
 
 The specification's M7 proves the arithmetic in a proof assistant, where
-layer 4 checks circuits with a solver. Two pieces are done, for ML-DSA, each
-for every input, with the provers' core libraries alone (Lean 4.30, Rocq
-9.1):
+layer 4 checks circuits with a solver. For ML-DSA it is done for the whole
+of both transforms, for every input, with the provers' core libraries alone
+(Lean 4.30, no Mathlib; Rocq 9.1, no standard library). The theorems:
 
-- `formal/lean/Red46.lean`: `kernels/mldsa.rho`'s `fold23`, `red46`,
-  `red27`, `red_sub`, `combine` and `butterfly`, transcribed over the
-  naturals and integers. `red46 X = X mod q` for every X < 2^46, which the
-  solver did not finish in 30 minutes, and `red27` on [0, 2^27); each fold's
-  bounds as the file's comments give them, and that no intermediate exceeds
-  its input (so every value is an integer under 2^53, which binary64 holds
-  exactly: the step from these naturals to the kernel's doubles); ζ·w < 2^46
-  for ζ, w < q; and the butterfly's two halves, w + ζ·w' and w - ζ·w' mod q.
-  Under a second.
-- `formal/rocq/NttLayers.v`: the kernels run a layer of the NTT as one sweep,
-  each cell finding its partner, its half and its ζ in the PARTNER, UPPER
-  and ZETA rows (`build_tables`); FIPS 204 runs nested loops over blocks.
-  Every cell of every one of the eight forward layers takes the inputs and
-  the ζ that Algorithm 41's loops give it, and every cell of the eight
-  inverse layers those of Algorithm 42, by computation. Under a second.
+- **The kernels' forward NTT is Algorithm 41** (`rhoNtt_eq_alg41`): for
+  every polynomial with coefficients in [0, q), eight table-driven layers of
+  `butterfly` with `red46`, as `kernels/mldsa.rho` and `build_tables` write
+  them, give what FIPS 204's loops give in Z_q.
+- **The kernels' inverse NTT is Algorithm 42** (`rhoIntt_eq_alg42`): the
+  eight layers of `ibutterfly` and the scaling by 256^-1 = 8347681, likewise.
 
-Together: each layer of the forward NTT the kernels compute is Algorithm
-41's, mod q. Each file was checked to fail with its subject changed (a fold
-fewer, q off by two, the `+ q` dropped from the upper half; a ζ or a partner
-taken from the wrong place). Not yet proved: the inverse butterfly's
-arithmetic, ML-KEM's reductions (`red24` is checked over all 2^24 inputs by
-`exhaust.rs`), the bounds through a whole transform, and the step from the
+Each rests on `propext` and `Quot.sound` alone (`#print axioms`). How:
+
+- `formal/lean/Rhodium/Red46.lean`: `fold23`, `red46`, `red27`, `red_sub`,
+  `combine`, `butterfly`, `isum`, `ipick` and `ibutterfly`, transcribed over
+  the naturals and integers. `red46 X = X mod q` for every X < 2^46, which
+  the solver did not finish in 30 minutes; each fold's bounds, and that no
+  intermediate exceeds its input (so every value is an integer under 2^53,
+  which binary64 holds exactly: the step from these numbers to the kernel's
+  doubles); both butterflies' halves mod q.
+- `formal/lean/Rhodium/NttLayers.lean`: a layer of either kind (the kernels'
+  sweep, each cell finding its partner, half and ζ in the tables; FIPS 204's
+  loops over blocks, updating the array in place) written once over any
+  type of values, and run on symbols: all eight layers each way agree,
+  decided by Lean's kernel (`decide +kernel`, about two minutes and 7 GB).
+- `Ntt.lean`, `Intt.lean`: both kinds commute with evaluating the symbols,
+  so they agree on any values; with Z_q's halves, the kernels' butterflies
+  compute them for inputs under q and return values under q, so the eight
+  layers compose.
+- `formal/rocq/NttLayers.v`: the layer structure again, independently, in
+  Rocq, by computation (under a second).
+
+The transcriptions of Algorithms 41 and 42, and of the kernels, were
+evaluated in Lean on a polynomial and equal `dsa_reference.py`'s `ntt` and
+`ntt_inv`, which pass NIST's vectors. Each proof was checked to fail with
+its subject changed (a fold fewer, q off by two, the `+ q` dropped from the
+upper half, a ζ taken from the wrong place). Not proved: ML-KEM (`red24` is
+checked over all 2^24 inputs by `exhaust.rs`, and the same method would
+carry over), the products and the rounding kernels, and the step from the
 transcriptions to `rhoc`'s output, which layers 1–3 test and do not prove.
 
 ## Where it departs from the specification

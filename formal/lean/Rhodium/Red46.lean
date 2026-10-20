@@ -8,7 +8,7 @@ holds each exactly, a division by 2^23 is exact, and `⌊` of it is the natural
 quotient; `ind (X >= q)` is 0 or 1. Lean 4 alone (no Mathlib): `omega`
 decides the linear arithmetic, quotients by constants included.
 
-    lean formal/lean/Red46.lean
+    lake build   (in formal/lean)
 -/
 
 namespace Rhodium.Dsa
@@ -115,5 +115,58 @@ theorem butterfly_upper (f fp z : Nat) (hf : f < q) (hfp : fp < q) (hz : z < q) 
   unfold q at *
   simp
   split <;> omega
+
+
+/-! The inverse butterfly. -/
+
+/-- `isum:{ F FP U (red_sub (((ind (U < 1)) × (F + FP)) + ((ind (U > 0)) × ((F - FP) + q)))) }` -/
+def isum (f fp u : Int) : Int :=
+  redSubI (ind (decide (u < 1)) * (f + fp) + ind (decide (u > 0)) * ((f - fp) + q))
+
+/-- `ipick:{ R ZR U (((ind (U < 1)) × R) + ((ind (U > 0)) × ZR)) }` -/
+def ipick (r zr u : Int) : Int := ind (decide (u < 1)) * r + ind (decide (u > 0)) * zr
+
+/-- `ibutterfly:{ F FP Z U  (isum F FP U) → R  (ipick R (red46 (Z × R)) U) → = }` -/
+def ibutterfly (f fp z u : Nat) : Int :=
+  let r := isum f fp u
+  ipick r (red46 (z * r.toNat)) u
+
+/-- The lower half of Algorithm 42's butterfly: w + w' mod q. -/
+theorem ibutterfly_lower (f fp z : Nat) (hf : f < q) (hfp : fp < q) :
+    ibutterfly f fp z 0 = ((f + fp) % q : Nat) := by
+  unfold ibutterfly ipick isum redSubI ind
+  unfold q at *
+  simp
+  split <;> omega
+
+/-- The isum of the upper half: w' - w mod q, w' the cell and w its partner. -/
+theorem isum_upper (f fp : Nat) (hf : f < q) (hfp : fp < q) :
+    isum f fp 1 = ((f : Int) - fp) % q := by
+  unfold isum redSubI ind
+  unfold q at *
+  simp
+  split <;> omega
+
+/-- The upper half: ζ·(w' - w) mod q. -/
+theorem ibutterfly_upper (f fp z : Nat) (hf : f < q) (hfp : fp < q) (hz : z < q) :
+    ibutterfly f fp z 1 = ((z : Int) * ((f : Int) - fp)) % q := by
+  have hr := isum_upper f fp hf hfp
+  have h0 : (0 : Int) ≤ ((f : Int) - fp) % q := Int.emod_nonneg _ (by unfold q; omega)
+  have h1 : ((f : Int) - fp) % q < q := Int.emod_lt_of_pos _ (by unfold q; omega)
+  have hlt : (isum f fp 1).toNat < q := by omega
+  have hp := red46_mod (z * (isum f fp 1).toNat) (product_lt z _ hz hlt)
+  show (if decide ((1 : Int) < 1) = true then (1 : Int) else 0) * isum f fp 1 +
+      (if decide ((1 : Int) > 0) = true then (1 : Int) else 0) *
+        ((red46 (z * (isum f fp 1).toNat) : Nat) : Int) = _
+  rw [hp]
+  simp only [show decide ((1 : Int) < 1) = false from by decide,
+    show decide ((1 : Int) > 0) = true from by decide, Bool.false_eq_true, if_false, if_true,
+    Int.zero_mul, Int.one_mul, Int.zero_add]
+  rw [Int.natCast_emod, Int.natCast_mul, Int.toNat_of_nonneg (by omega), hr, Int.mul_emod,
+    Int.emod_emod_of_dvd _ (Int.dvd_refl _), ← Int.mul_emod]
+
+/-- The scaling that ends the inverse: x·256^-1 for x < q is under 2^46. -/
+theorem scale_lt (x : Nat) (hx : x < q) : x * 8347681 < 2 ^ 46 := by
+  unfold q at hx; omega
 
 end Rhodium.Dsa
