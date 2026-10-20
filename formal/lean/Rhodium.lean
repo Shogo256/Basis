@@ -8,5 +8,8 @@ import Rhodium.DsaPoint
 import Rhodium.KemPoint
 import Rhodium.Gen.Mldsa
 import Rhodium.Gen.Mlkem
+import Rhodium.Gen.MldsaKernels
+import Rhodium.Gen.MlkemKernels
 import Rhodium.LinkDsa
 import Rhodium.LinkKem
+import Rhodium.LinkKernels

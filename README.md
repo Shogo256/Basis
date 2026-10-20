@@ -460,8 +460,16 @@ it. The theorems are stated again of the generated definitions
 (`Dsa.srcNtt_eq_alg41`, `Dsa.srcIntt_eq_alg42`, `Dsa.source_decompose`,
 `Dsa.source_power2round`, `Dsa.source_makehint`, `Dsa.source_usehint`,
 `Dsa.source_centred`, `Kem.srcNtt_eq_alg9`, `Kem.srcIntt_eq_alg10`,
-`Kem.source_basemul`), and `tests/test_formal.py` fails when a source
-changes and the generated files are not written again (with
+`Kem.source_basemul`). The kernels' programs, which `rhodium/kernels.py`
+and `dsa_kernels.py` wrap around those functions, are generated too
+(`--lean-program-only`; `Gen/MlkemKernels.lean`, `Gen/MldsaKernels.lean`):
+the 51 that work cell by cell, from compression to the hints and the
+matrix-vector product's sum, each proved in `LinkKernels.lean` to compute
+its standard's value at every cell for every input in range; the 41 with a
+gather or a fold (the transforms, the base-case product, the sums over a
+polynomial, the norms) are left out and named. `tests/test_formal.py`
+fails when a source changes and the generated files are not written
+again (with
 `RHODIUM_LEAN=1` it builds the proofs too).
 
 No proof uses `sorry`; each rests on Lean's own axioms (`propext`,
@@ -508,9 +516,11 @@ integers the generated definitions do (every value is an integer under
 64-bit fixed-point interpreter, which computes exactly those integers, on
 every recorded call: a test, not a proof); the gather that wires a layer,
 which the tables' proofs model and layers 1–3 test; the kernels' program
-blocks in `rhodium/kernels.py` and `dsa_kernels.py` (the products' sums,
-compression, scaling), whose formulas are transcribed in `KemPoint.lean`
-and `DsaPoint.lean`; and in Compress, that binary64's
+blocks that gather or fold (the transforms' wiring, ML-KEM's
+matrix-vector and inner products' sums over k, the norms and the hint
+count, the inverse's scaling after its layers), whose formulas are
+transcribed in `KemPoint.lean`, `DsaPoint.lean` and the NTT files; and in
+Compress, that binary64's
 correctly rounded quotient of the integers (under 2^23) by 3329 floors to
 the integers' quotient, which holds because such a quotient is never within
 1/3329 of an integer from below but at it; the reductions over a whole
