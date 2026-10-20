@@ -2,7 +2,7 @@
 """Layer 4 of the spec (§9): the circuits of the arithmetic, proved.
 
 Each function of kernels/mlkem.rho that does arithmetic mod q is compiled to
-a circuit of one cell (`rhoc --emit-sv --fixed 32.0`) and wrapped in a
+a circuit of one cell (`rhoc --emit-sv --fixed 64.0`) and wrapped in a
 property: for every input in range, the cell that comes out is what the
 function means, written independently with SystemVerilog's `%` on 64-bit
 integers — and it does come out. sby proves it by bounded model checking
@@ -17,8 +17,8 @@ With no name it proves the parts (PARTS), which cover the kernels'
 arithmetic; --control proves each with a meaning one off, which must fail;
 --fuse proves the circuit with its intermediates fused into one stage
 (`rhoc --fuse`). --dsa proves ML-DSA's functions (kernels/mldsa.rho,
-DSA_CASES) instead, in 64-bit circuits (`--fixed 64.0`): its products
-reach 2^46.
+DSA_CASES) instead. Both are 64-bit circuits: ML-DSA's products reach
+2^46, and ML-KEM's Barrett 2^49.
 """
 
 import argparse
@@ -156,7 +156,7 @@ DSA_CASES = {
 DSA_PARTS = [name for name in DSA_CASES if name != "red46"]
 
 # Set by --dsa: which functions, from which file, at which width.
-FAMILY = {"cases": CASES, "definitions": kernels.DEFINITIONS, "width": 32}
+FAMILY = {"cases": CASES, "definitions": kernels.DEFINITIONS, "width": 64}
 
 
 def program(name):

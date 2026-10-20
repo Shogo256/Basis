@@ -5,8 +5,8 @@
 //!
 //! - the compiled kernel's output, as the host received it, against the
 //!   reference interpreter in binary64;
-//! - the interpreter in fixed point (`Fixed<32, 0>` for ML-KEM, whose
-//!   values are integers under 2^29; `Fixed<64, 0>` for ML-DSA, a `dsa_`
+//! - the interpreter in fixed point (`Fixed<64, 0>`: ML-KEM's values are
+//!   integers under 2^49, ML-DSA's, a `dsa_`
 //!   kernel, whose products reach 2^46) against the interpreter in
 //!   binary64: both must give the same integers;
 //! - with `--circuit DIR`, the circuit at that width (`--fixed 32.0` or
@@ -136,7 +136,7 @@ fn main() {
         }
     }
 
-    let width = if kernel.starts_with("dsa_") { 64 } else { 32 };
+    let width = 64;
     let circuit = circuit_dir.as_ref().map(|_| {
         let emit = if fuse { sv::emit_fused } else { sv::emit };
         emit(&block, 0.0, None, sv::Numbers::Fixed { width, frac: 0 })

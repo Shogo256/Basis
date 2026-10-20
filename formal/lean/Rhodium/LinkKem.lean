@@ -16,18 +16,10 @@ theorem gen_red_sub (x : Nat) : Gen.Mlkem.«red_sub» (x : Int) = (redSub x : In
   unfold Gen.Mlkem.«red_sub» redSub q
   split <;> split <;> omega
 
-theorem gen_fold16 (x : Nat) : Gen.Mlkem.«fold16» (x : Int) = (fold16 x : Int) := by
-  unfold Gen.Mlkem.«fold16» fold16
-  omega
-
-theorem gen_barrett (y : Nat) : Gen.Mlkem.«barrett» (y : Int) = (barrett y : Int) := by
-  unfold Gen.Mlkem.«barrett» barrett
-  rw [show (y : Int) - (y : Int) * 5039 / 16777216 * 3329 = ((y - y * 5039 / 16777216 * 3329 : Nat) : Int)
-    by omega, gen_red_sub]
-
 theorem gen_red24 (x : Nat) : Gen.Mlkem.«red24» (x : Int) = (red24 x : Int) := by
   unfold Gen.Mlkem.«red24» red24
-  rw [gen_fold16, gen_fold16, gen_barrett]
+  rw [show (x : Int) - (x : Int) * 20642678 / 68719476736 * 3329 =
+      ((x - x * 20642678 / 68719476736 * 3329 : Nat) : Int) by omega, gen_red_sub]
 
 theorem gen_combine (f fp t u : Int) : Gen.Mlkem.«combine» f fp t u = combine f fp t u := by
   unfold Gen.Mlkem.«combine» combine Gen.Mlkem.«red_sub» redSubI ind q

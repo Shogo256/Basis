@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! M3 of the spec: a kernel's circuit at `--fixed 32.0`, synthesised by
+//! M3 of the spec: a kernel's circuit at `--fixed 64.0`, synthesised by
 //! Yosys for an ECP5 (`synth_ecp5`) and placed and routed by nextpnr on an
 //! LFE5U-85F out of context: the kernel's own logic, its ports left
 //! unplaced, as it would sit inside a design that feeds it (the tables
@@ -25,7 +25,7 @@ fn main() {
     let dir = PathBuf::from(args.get(2).expect(usage));
     let block = parse_rho_program(&source).unwrap();
     let emit = if args.get(3).map(String::as_str) == Some("--fuse") { sv::emit_fused } else { sv::emit };
-    let circuit = emit(&block, 0.0, None, sv::Numbers::Fixed { width: 32, frac: 0 }).unwrap();
+    let circuit = emit(&block, 0.0, None, sv::Numbers::Fixed { width: 64, frac: 0 }).unwrap();
     sv::write(&circuit, &dir).unwrap();
     let started = std::time::Instant::now();
 

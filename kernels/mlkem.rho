@@ -9,26 +9,22 @@
  *   - a `⌷` index is built from `⍳` and the public tables only;
  *   - no `⇒`: the number of sweeps never depends on the data.
  * Every coefficient stays in [0, q); every product of two is reduced before
- * the next one is taken, so no intermediate reaches 2^29 (bounds per line).
+ * the next one is taken, so no intermediate reaches 2^49 and binary64 holds
+ * each exactly (bounds per line). Circuits are therefore 64 bits wide
+ * (`--fixed 64.0`), as ML-DSA's are.
  */
 
 /* [0, 2q) → [0, q). Largest intermediate 2q. */
 red_sub:{ X (X - (3329.0 × (ind (X >= 3329.0)))) }
 
-/* 2^16 ≡ 2285 (mod q): keep the residue, shrink the value.
-   [0, 2^24) → [0, 650496); 2^24 > q² = 11082241. */
-fold16:{ X (((⌊(X / 65536.0)) × 2285.0) + (X - ((⌊(X / 65536.0)) × 65536.0))) }
-
-/* Barrett on [0, 86101): the quotient by m = ⌊2^24 / q⌋ = 5039 is exact or
-   one short, so one red_sub finishes. Largest intermediate
-   86100 × 5039 < 2^29. */
-barrett:{ Y (red_sub (Y - ((⌊((Y × 5039.0) / 16777216.0)) × 3329.0))) }
-
-/* [0, 2^24) → [0, q): two folds bring X under 86100, then Barrett.
-   The reductions are expressions, not flows: a call hoists a compound
-   argument into a space read by the one flow that follows, which the
-   compiler fuses back, so a whole reduction is part of one sweep. */
-red24:{ X (barrett (fold16 (fold16 X))) }
+/* [0, 2^24) → [0, q): Barrett with m = ⌊2^36 / q⌋ = 20642678. The quotient
+   ⌊X·m / 2^36⌋ is exact or one short for every X < 2^24 (checked over all
+   of them, and proved in formal/), so one red_sub finishes. Largest
+   intermediate X·m < 2^48.4. It replaced two folds by 2^16 ≡ 2285 and a
+   Barrett on [0, 86101), which kept every value under 2^29 for 32-bit
+   circuits and took three times the operations. An expression, not a
+   flow, so that a whole reduction is part of the sweep that calls it. */
+red24:{ X (red_sub (X - ((⌊((X × 20642678.0) / 68719476736.0)) × 3329.0))) }
 
 /* Algorithm 9's butterfly once T = ζ·f' mod q is known: the lower half
    (U = 0) takes f + T, the upper (U = 1) f' - T, each reduced from [0, 2q)

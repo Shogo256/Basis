@@ -53,7 +53,7 @@ assert dsa.verify(pk, b"message", sig, b"context")
 
 | Path | What |
 |---|---|
-| `kernels/mlkem.rho` | The functions: the reductions `red_sub`, `fold16`, `barrett`, `red24`; the forward layer `combine`, `butterfly`, `layer`; the inverse `isum`, `ipick`, `ibutterfly`, `ilayer`; the base-case product `bsum`, `bmul` |
+| `kernels/mlkem.rho` | The functions: the reductions `red_sub`, `red24`; the forward layer `combine`, `butterfly`, `layer`; the inverse `isum`, `ipick`, `ibutterfly`, `ilayer`; the base-case product `bsum`, `bmul` |
 | `rhodium/kernels.py` | Each kernel as those functions plus declarations and calls, per shape; compiled by `rhoc`, called through `rho_kernel_exec_spaces` |
 | `rhodium/tables.py` | The public tables: for each NTT layer its row of ζ (in forward and in inverse order), of partners and of halves; the pair, parity and γ tables |
 | `kernels/mldsa.rho` | ML-DSA's functions: the reductions `red_sub`, `fold23`, `red46`, `red27`; the NTT's `combine`, `butterfly`, `layer` and inverse `isum`, `ipick`, `ibutterfly`, `ilayer`; `p2r_high`, `p2r_low`; the high and low bits for each γ2; both hints; `centred` |
@@ -136,38 +136,46 @@ per parameter set).
 
 **Layer 3, the three targets.** The 180 ACVP cases make 1,872 kernel calls
 over the 33 kernels. On every one, the compiled kernel equals ρ's reference
-interpreter, the interpreter in 32-bit fixed point equals it in binary64, the
-circuit at `--fixed 32.0` (Verilator) equals the fixed-point interpreter, as
+interpreter, the interpreter in 64-bit fixed point equals it in binary64, the
+circuit at `--fixed 64.0` (Verilator) equals the fixed-point interpreter, as
 written and fused (`--fuse`), and the jitted JAX module equals the kernel —
-bit for bit, every call of every kernel (`scripts/layer3.sh`, 27 min with 66
-circuits built by Verilator).
+bit for bit, every call of every kernel (`scripts/layer3.sh`, 35 min with
+ML-DSA's, every circuit built by Verilator). Until `red24` became one
+Barrett reduction (see Speed) every value was under 2^29 and this was done at
+32 bits.
 
 **Layer 4, the circuits proved.** sby with bitwuzla, every input in range at
 once, on the RTL and on the netlist Yosys synthesises:
 
 | Function | Meaning | RTL | Netlist |
 |---|---|---|---|
-| `red24` | x mod q for every x < 2^24 | PASS, 9 min 36 s | PASS, 23 min |
-| `red_sub` | x mod q for every x < 2q | PASS, 2 s | PASS, 3 s |
-| `combine` | f + T, f' - T mod q (Algorithm 9) | PASS, 3 s | PASS, 9 s |
-| `isum`, `ipick` | f + f', f - f' mod q; the choice (Algorithm 10) | PASS, 3 s, 2 s | PASS, 7 s, 4 s |
-| `bsum` | a0·b0 + a1·b1·γ, a0·b1 + a1·b0 from their reduced terms | PASS, 3 s | PASS, 8 s |
+| `red24` | x mod q for every x < 2^24 | PASS, 132 s | PASS, 147 s |
+| `red_sub` | x mod q for every x < 2q | PASS, 1 s | PASS, 1 s |
+| `combine` | f + T, f' - T mod q (Algorithm 9) | PASS, 1 s | PASS, 5 s |
+| `isum`, `ipick` | f + f', f - f' mod q; the choice (Algorithm 10) | PASS, 1 s, 1 s | PASS, 4 s, 2 s |
+| `bsum` | a0·b0 + a1·b1·γ, a0·b1 + a1·b0 from their reduced terms | PASS, 1 s | PASS, 4 s |
+
+The circuits are 64 bits wide (`--fixed 64.0`). `red24` as two folds and a
+Barrett, at 32 bits, took 9 min 36 s on the RTL and 23 min on the netlist;
+as one Barrett at 64 bits it takes 132 s and 147 s.
 
 Every red24 in the kernels reduces a product of two values under q, so under
 q^2 < 2^24; the parts compose into `butterfly`, `ibutterfly` and `bmul`.
 Proved whole, those three did not finish in over an hour each (a product of
-two free values meeting a reduction), so they are not claimed whole. Each
-part with its meaning one off fails in 2–3 s, so no proof is vacuous.
-`red24` also gives x mod q for all 2^24 inputs in the interpreter in
-binary64 (40 s) and in fixed point (50 s).
+two free values meeting a reduction), so they are not claimed whole (they
+were tried at 32 bits; Lean proves them whole, below). Each part with its
+meaning one off fails in 1–6 s, so no proof is vacuous. `red24` also gives x
+mod q for all 2^24 inputs in the interpreter in binary64 (6.5 s) and in
+64-bit fixed point (7.9 s).
 
 The circuits `rhoc --fuse` emits (`formal/prove.py --fuse`), where fusing
-makes `red24` one stage instead of four and `combine`, `isum` and `bsum` one
-instead of two, are proved the same way: `red24` on the RTL in 13 min 24 s
-and on the netlist in 14 min 23 s, the other five in 1–3 s each on both;
-each with its meaning one off fails in 2 s. Fused whole, `butterfly`,
-`ibutterfly` and `bmul` (one or two stages) did not finish in an hour each
-either.
+makes `combine`, `isum` and `bsum` one stage instead of two, are proved on
+the RTL the same way: `red24` in 97 s, the other five in 1 s each. On the
+netlist they were proved for the 32-bit `red24` (14 min 23 s); for the
+64-bit one, Yosys did not finish synthesising the fused `red24` in two and
+a half hours, and that netlist proof is not claimed. Fused whole,
+`butterfly`, `ibutterfly` and `bmul` did not finish in an hour each either
+(at 32 bits).
 
 **Layer 5, constant time.** (a) `rhoc --constant-time` with the tables public
 passes all 33 kernels and refuses them without `--public`. (b) In the code the
@@ -175,7 +183,8 @@ compiler produced: no call to sqrt, exp, log, sin, cos or pow; every `fdiv` by
 a constant; the only division instructions are compression's division by q
 (`vdivpd`, `vdivsd`). (c) `ct/dudect.py`, a million calls per kernel, fixed
 against random secrets, Welch's t on all calls and below the 50th to 99th
-percentiles: `ntt_k3` 1.54, `intt_k3` 2.04, `matvec_k3` 1.62, `inner_k3` 0.95,
+percentiles: `ntt_k3` 1.77, `intt_k3` 0.99, `matvec_k3` 1.85, `inner_k3` 1.11
+(measured again with the one-Barrett `red24`; A/A at most 2.31),
 `compress_d10_k3` 1.11, `compress_d1_k1` 1.66, `decompress_d10_k3` 1.23,
 `add_k3` 0.55 at most, and A/A at most 1.99 — under 4.5, so no leak shows. The
 harness took three tries. The first two copied each input in just before its
@@ -205,8 +214,10 @@ Python host does (75 key generations, 75 encapsulations, 30 decapsulations,
 the implicit rejection). Constant time: no branch, index or division depends
 on a secret; coefficients are reduced by a masked subtraction and the
 re-encryption check compares every byte and selects the key with `subtle`.
-`ct/host_audit.py` disassembles the host, sha3, keccak, subtle and zeroize
-(105 functions, with ML-DSA's) and finds no division on the secret path (a `%` planted in
+`ct/host_audit.py` disassembles the host, sha3, keccak, subtle and zeroize,
+and the kernels linked in (1,202 functions, with ML-DSA's), and finds no
+division on the secret path; each kernel's runtime divides its cell count by
+the thread count to split a sweep, public sizes only (a `%` planted in
 the reduction is found in the two functions it is inlined into); `dudect`
 on Decaps-768, 10^5 calls a test, with the preparation the same for both
 classes: valid against rejected ciphertexts |t| 0.96 (A/A 1.02), and a fixed
@@ -229,27 +240,35 @@ given; now 222 KB). A test runs ACVP cases on eight threads at once.
 
 | What | Measured | §10 design value |
 |---|---|---|
-| `ntt_k3`, one thread, at the C ABI | 23.8 us (best of 20 x 200; 31.7 before ρ gathered a vector at a time) | start under 50 us, aim for 20 us |
-| `intt_k3` / `matvec_k3` / `inner_k3` | 22.0 / 68.2 / 21.6 us (29.8 / 76.9 / 25.0 before) | — |
+| `ntt_k3`, one thread, at the C ABI | 17.5 us (best of 20 x 200; 31.7, then 23.8, before the two changes below) | start under 50 us, aim for 20 us |
+| `intt_k3` / `matvec_k3` / `inner_k3` / `basemul_k3` | 16.8 / 26.9 / 8.4 / 5.1 us (29.8 / 76.9 / 25.0 / 11.2 at first) | — |
 | `compress_d10_k3` / `decompress_d10_k3` | 0.9 / 0.6 us | — |
 | ML-KEM-768 Encaps, Python host | 0.93 ms best, 1.02 ms median of 300 | under 1 ms |
 | ML-KEM-768 KeyGen / Decaps | 0.67 / 1.07 ms best (0.72 / 1.17 median) | — |
 | ML-KEM-512 KeyGen / Encaps / Decaps | 0.44 / 0.67 / 0.80 ms best | — |
 | ML-KEM-1024 KeyGen / Encaps / Decaps | 0.90 / 1.18 / 1.35 ms best | — |
-| ML-KEM-768 Encaps, Rust host | 218 us best (a run's best: 218–252 us; 254 before) | under 1 ms |
-| ML-KEM-768 KeyGen / Decaps, Rust host | 172 / 287 us best | — |
-| ML-KEM-512 KeyGen / Encaps / Decaps, Rust host | 91 / 123 / 180 us best | — |
-| ML-KEM-1024 KeyGen / Encaps / Decaps, Rust host | 261 / 315 / 403 us best | — |
-| Encaps-768, Rust host, 1 / 2 / 4 / 8 threads | 4,326 / 7,947 / 12,295 / 15,274 calls/s | — |
-| OpenSSL 3.5.5, ML-KEM-768 KeyGen / Encaps / Decaps | 57 / 35 / 54 us | — |
+| ML-KEM-768 Encaps, Rust host | 147 us best (a run's best: 147–161 us; 254, then 218, before) | under 1 ms |
+| ML-KEM-768 KeyGen / Decaps, Rust host | 117 / 194 us best | — |
+| ML-KEM-512 KeyGen / Encaps / Decaps, Rust host | 70 / 94 / 128 us best | — |
+| ML-KEM-1024 KeyGen / Encaps / Decaps, Rust host | 171 / 206 / 262 us best | — |
+| Encaps-768, Rust host, 1 / 2 / 4 / 8 threads | 6,332 / 12,266 / 18,887 / 23,795 calls/s | — |
+| OpenSSL 3.5.5, ML-KEM-768 KeyGen / Encaps / Decaps | 58 / 35 / 58 us | — |
 
-`ntt_k3` meets the starting value and misses the aim. Of its 14 sweeps
-(`rhoc build/ntt_k3.rho --explain` lists them), the seven that read a partner
-by `⌷` ran one cell at a time, half the transform; ρ now runs a gather a
-vector at a time (the remedy §12, risk 6, names), each lane loading its own
-cell, and every sweep is vector: 31.7 to 23.8 us, the inverse 29.8 to 22.0,
-bit for bit the same through layers 1–3. The four loads a vector still
-takes one by one, with no AVX-512 on this machine to gather them. The first kernels took 64 us at the ABI
+`ntt_k3` meets the aim, by two changes. Of its 14 sweeps (`rhoc
+build/ntt_k3.rho --explain` lists them), the seven that read a partner by
+`⌷` ran one cell at a time, half the transform; ρ now runs a gather a vector
+at a time (the remedy §12, risk 6, names), each lane loading its own cell,
+and every sweep is vector: 31.7 to 23.8 us, bit for bit the same through
+layers 1–3. The four loads a vector still takes one by one, with no AVX-512
+on this machine to gather them. Fusing the gather into the butterfly's sweep
+as well (7 sweeps for 14) did not help: the time is the arithmetic, not the
+memory. So `red24` became one Barrett reduction with m = ⌊2^36 / q⌋ (exact
+or one short for every product under 2^24) where it was two folds by 2^16
+and a Barrett on what was left, a third of the operations: 23.8 to 17.5 us,
+the matrix-vector product 68 to 27. Its product reaches 2^48.4, so ML-KEM's
+values are no longer all under 2^29 and its circuits are 64 bits wide, as
+ML-DSA's are (see the circuits below); binary64 still holds every value
+exactly. The first kernels took 64 us at the ABI
 (137 sweeps); writing the reductions so that they fuse, passing the table
 rows as inputs, and ρ's vector path for a row stretched over rows brought it
 to 31.7. The first host took 5.2 ms per Encaps, mostly in a key check done
@@ -259,16 +278,20 @@ The Rust host's numbers are the best of four runs of
 `host/target/release/bench` (20 x 200 calls each), on the charger, with
 OpenSSL's (`openssl speed -seconds 3`, the better of two) measured
 alongside; the machine's other work moves a run's best by about a tenth.
-The Python host's rows are from before the vector gather. The Rust host is a
-sixth of OpenSSL, whose arithmetic is hand-written in integers: before the
-gather, the kernels were 177 us of Encaps-768's 254 (its eleven calls, each
-measured at the C ABI), so the host is not what is slow. Re-measured on the reentrant kernels,
-the kernels take what they took (`ntt_k3` 31.3 and 32.4, `matvec_k3` 76.1 and
-79.8 us in two runs, against 31.7 and 76.9). Encaps on four threads at once
-gives 2.8 times one thread's calls, on four cores.
+The Python host's rows are from before the vector gather and the new
+`red24`. The Rust host takes 4.2 times OpenSSL's time for Encaps-768 (it
+was six), OpenSSL's arithmetic being hand-written in integers: at first the
+kernels were 177 us of Encaps-768's 254 (its eleven calls, each measured at
+the C ABI), so the host is not what is slow. Encaps on four threads at once
+gives three times one thread's calls, on four cores.
 
-**Circuits on an ECP5-85k** (`--fixed 32.0`, Yosys 0.67 and nextpnr 0.11 out
-of context; before the stage pipelining of M5; `check/src/bin/synth.rs`):
+**Circuits on an ECP5-85k**, as they were at 32 bits, before `red24` became
+one Barrett reduction (`--fixed 32.0`, Yosys 0.67 and nextpnr 0.11 out of
+context; before the stage pipelining of M5; `check/src/bin/synth.rs`, which
+now synthesises at 64 bits). The 64-bit circuits have not been synthesised:
+their products of two variables take more DSP blocks than these, and
+`red24`'s product by a 25-bit constant is new; the numbers below are the
+32-bit design's, kept as the record of it:
 
 | Kernel | LUT4 | FF | DSP | Block RAM | Clock |
 |---|---|---|---|---|---|
@@ -372,7 +395,7 @@ secrets (s1 and t0 through both NTTs and the pointwise product, the mask y
 through the matrix product, w through HighBits, the low bits' norm and the
 hint, z's norm, Power2Round, a sum), a million calls each: |t| at most 2.47,
 A/A at most 2.15. `ct/host_audit.py` finds no division on the Rust host's
-secret path (105 functions, ML-DSA's with ML-KEM's). What takes a variable
+secret path (1,202 functions, ML-DSA's with ML-KEM's). What takes a variable
 time does so as FIPS 204 has it: Sign repeats until a candidate passes its
 checks, and the rejection sampling is of Â (public ρ), of s1 and s2 (the
 secret ρ', whose rejected bytes are discarded) and of SampleInBall (c̃). A
@@ -409,8 +432,8 @@ alone (Lean 4.30, no Mathlib; Rocq 9.1, no standard library). The theorems:
 - **The kernels' inverse NTT is Algorithm 42** (`rhoIntt_eq_alg42`): the
   eight layers of `ibutterfly` and the scaling by 256^-1 = 8347681, likewise.
 - **ML-KEM's are Algorithms 9 and 10 of FIPS 203** (`Kem.rhoNtt_eq_alg9`,
-  `Kem.rhoIntt_eq_alg10`): seven layers each way with `red24` (two folds and
-  Barrett), and the scaling by 128^-1 = 3303, for every polynomial with
+  `Kem.rhoIntt_eq_alg10`): seven layers each way with `red24` (one Barrett
+  reduction, its product under 2^49), and the scaling by 128^-1 = 3303, for every polynomial with
   coefficients in [0, 3329). ML-KEM's seven layers are ML-DSA's first seven,
   and its inverse layers ML-DSA's last seven, tables and indices alike, so
   the structure proved for ML-DSA serves; `KemArith.lean` proves `red24 X =
@@ -474,8 +497,8 @@ evaluated in Lean on a polynomial and equal `dsa_reference.py`'s `ntt` and
 `reference.py`'s; so do the transcriptions of Power2Round, Decompose,
 MakeHint, UseHint and mod± on 612 values with the edges, of MultiplyNTTs,
 and of Compress and Decompress at every input of every d. Each proof was
-checked to fail with its subject changed (a fold fewer, in red46 and in
-red24; q off by two; the `+ q` dropped from the upper half; a ζ taken from
+checked to fail with its subject changed (a fold fewer in red46; red24's
+last red_sub dropped, or its shift by 2^35 for 2^36; q off by two; the `+ q` dropped from the upper half; a ζ taken from
 the wrong place; 3304 for 3303; HighBits' wrap at 43 for 44; the quotient's
 correction dropped; 1665 for 1664 in Compress).
 
@@ -505,7 +528,7 @@ vector that the norms and the hint count take are a maximum and a sum.
   μ after the inverse NTT and Decrypt subtracts, outside the NTT domain, which
   the kernel list of §7 has no kernel for; and `intt_k1` for the one
   polynomial v. 33 kernels in all, where §7 counts 21.
-- **The reductions are expressions** (`fold16`, `barrett`, `red24`), so that
+- **The reductions are expressions** (`red_sub`, `red24`), so that
   ρ fuses each into the sweep that uses it; a layer is two sweeps (the
   partner's read by `⌷`, and the butterfly), not one (§5.2). The butterflies
   pick their half with `ind` of a comparison, one bit in a circuit, rather
@@ -519,7 +542,8 @@ vector that the norms and the hint count take are a maximum and a sum.
   on the RTL, and the same property on the netlist Yosys synthesises (generic
   gates), rather than a miter between the two: an RTL and a netlist that
   both meet the meaning for every input in range are equivalent over that
-  range. `layer`'s arithmetic is proved in its parts (`red24`, `combine`);
+  range. `layer`'s arithmetic is proved in its parts (`red24`, `combine`),
+  and whole in Lean (M7);
   the `⌷` that reads the partner is wiring, held to the interpreter by
   layer 3 on every recorded call.
 - **`rho_kernel_zeroize`** clears the kept scratch and also overwrites the

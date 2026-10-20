@@ -8,14 +8,8 @@ namespace Rhodium.Gen.Mlkem
 def «red_sub» («X» : Int) : Int :=
   («X» - ((3329 : Int) * (if «X» ≥ (3329 : Int) then (1 : Int) else 0)))
 
-def «fold16» («X» : Int) : Int :=
-  (((«X» / (65536 : Int)) * (2285 : Int)) + («X» - ((«X» / (65536 : Int)) * (65536 : Int))))
-
-def «barrett» («Y» : Int) : Int :=
-  («red_sub» («Y» - (((«Y» * (5039 : Int)) / (16777216 : Int)) * (3329 : Int))))
-
 def «red24» («X» : Int) : Int :=
-  («barrett» («fold16» («fold16» «X»)))
+  («red_sub» («X» - (((«X» * (20642678 : Int)) / (68719476736 : Int)) * (3329 : Int))))
 
 def «combine» («F» : Int) («FP» : Int) («T» : Int) («U» : Int) : Int :=
   («red_sub» (((if «U» < (1 : Int) then (1 : Int) else 0) * («F» + «T»)) + ((if «U» > (0 : Int) then (1 : Int) else 0) * ((«FP» - «T») + (3329 : Int)))))
@@ -23,7 +17,7 @@ def «combine» («F» : Int) («FP» : Int) («T» : Int) («U» : Int) : Int :
 def «butterfly» («F» : Int) («FP» : Int) («Z» : Int) («U» : Int) : Int :=
   («combine» «F» «FP» («red24» («Z» * (((if «U» > (0 : Int) then (1 : Int) else 0) * «F») + ((if «U» < (1 : Int) then (1 : Int) else 0) * «FP»)))) «U»)
 
--- `layer` (line 49) is not emitted: `⌷`.
+-- `layer` (line 45) is not emitted: `⌷`.
 
 def «isum» («F» : Int) («FP» : Int) («U» : Int) : Int :=
   («red_sub» (((if «U» < (1 : Int) then (1 : Int) else 0) * («F» + «FP»)) + ((if «U» > (0 : Int) then (1 : Int) else 0) * ((«F» - «FP») + (3329 : Int)))))
@@ -35,7 +29,7 @@ def «ibutterfly» («F» : Int) («FP» : Int) («Z» : Int) («U» : Int) : In
   let «R» := («isum» «F» «FP» «U»)
   («ipick» «R» («red24» («Z» * «R»)) «U»)
 
--- `ilayer` (line 70) is not emitted: `⌷`.
+-- `ilayer` (line 66) is not emitted: `⌷`.
 
 def «bsum» («AB» : Int) («GAP» : Int) («ABP» : Int) («APB» : Int) («OD» : Int) : Int :=
   («red_sub» (((if «OD» < (1 : Int) then (1 : Int) else 0) * («AB» + «GAP»)) + ((if «OD» > (0 : Int) then (1 : Int) else 0) * («ABP» + «APB»))))

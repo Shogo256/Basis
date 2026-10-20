@@ -2,7 +2,7 @@
 ML-KEM's arithmetic in kernels/mlkem.rho, over the naturals and integers,
 for every input in range: `red24 X = X mod q` on [0, 2^24), and both
 butterflies (Algorithm 9's and Algorithm 10's) mod q. As for ML-DSA
-(`Red46.lean`), every value is an integer under 2^29, which binary64 holds
+(`Red46.lean`), every value is an integer under 2^49, which binary64 holds
 exactly, a division by a power of two is exact and `⌊` of it is the natural
 quotient.
 -/
@@ -14,46 +14,23 @@ def q : Nat := 3329
 /-- `red_sub:{ X (X - (3329.0 × (ind (X >= 3329.0)))) }` -/
 def redSub (x : Nat) : Nat := x - q * (if x ≥ q then 1 else 0)
 
-/-- `fold16:{ X (((⌊(X / 65536.0)) × 2285.0) + (X - ((⌊(X / 65536.0)) × 65536.0))) }` -/
-def fold16 (x : Nat) : Nat := x / 65536 * 2285 + (x - x / 65536 * 65536)
+/-- `red24:{ X (red_sub (X - ((⌊((X × 20642678.0) / 68719476736.0)) × 3329.0))) }`:
+Barrett with m = ⌊2^36 / q⌋. -/
+def red24 (x : Nat) : Nat := redSub (x - x * 20642678 / 68719476736 * 3329)
 
-/-- `barrett:{ Y (red_sub (Y - ((⌊((Y × 5039.0) / 16777216.0)) × 3329.0))) }` -/
-def barrett (y : Nat) : Nat := redSub (y - y * 5039 / 16777216 * 3329)
-
-/-- `red24:{ X (barrett (fold16 (fold16 X))) }` -/
-def red24 (x : Nat) : Nat := barrett (fold16 (fold16 x))
-
-/-- 2^16 = 2285 (mod q): 65536 - 2285 = 19·q. -/
-theorem fold16_mod (x : Nat) : fold16 x % q = x % q := by
-  have e : fold16 x = x - q * (x / 65536 * 19) := by unfold fold16 q; omega
-  rw [e]
-  exact Nat.sub_mul_mod (by unfold q; omega)
-
-theorem fold16_lt (x b : Nat) (h : x < b * 65536) : fold16 x < 65536 + b * 2285 := by
-  unfold fold16; omega
-
-theorem fold16_le (x : Nat) : fold16 x ≤ x := by unfold fold16; omega
-
-/-- Barrett on [0, 86101): the quotient is exact or one short. -/
-theorem barrett_mod (y : Nat) (h : y < 86101) : barrett y = y % q := by
-  unfold barrett redSub q
-  have h1 : y * 5039 / 16777216 * 3329 ≤ y := by omega
-  have h2 : y - y * 5039 / 16777216 * 3329 < 2 * 3329 := by omega
-  have e : (y - y * 5039 / 16777216 * 3329) % 3329 = y % 3329 := by
-    have := Nat.sub_mul_mod (n := 3329) (k := y * 5039 / 16777216) (x := y) (by omega)
+/-- The quotient is exact or one short on [0, 2^24), so one red_sub
+finishes. -/
+theorem red24_mod (x : Nat) (h : x < 2 ^ 24) : red24 x = x % q := by
+  unfold red24 redSub q
+  have h1 : x * 20642678 / 68719476736 * 3329 ≤ x := by omega
+  have h2 : x - x * 20642678 / 68719476736 * 3329 < 2 * 3329 := by omega
+  have e : (x - x * 20642678 / 68719476736 * 3329) % 3329 = x % 3329 := by
+    have := Nat.sub_mul_mod (n := 3329) (k := x * 20642678 / 68719476736) (x := x) (by omega)
     rwa [Nat.mul_comm 3329] at this
   split <;> omega
 
-theorem red24_mod (x : Nat) (h : x < 2 ^ 24) : red24 x = x % q := by
-  have h1 : fold16 x < 650496 := by have := fold16_lt x 256 (by omega); omega
-  have h2 : fold16 (fold16 x) < 86101 := by
-    generalize fold16 x = y at h1; unfold fold16; omega
-  unfold red24
-  rw [barrett_mod _ h2, fold16_mod, fold16_mod]
-
-/-- Every intermediate of red24 is at most its input or, in Barrett, under
-86101 × 5039 < 2^29. -/
-theorem barrett_product_lt (y : Nat) (h : y < 86101) : y * 5039 < 2 ^ 29 := by omega
+/-- Its largest intermediate, X·m, is under 2^49: binary64 holds it exactly. -/
+theorem red24_product_lt (x : Nat) (h : x < 2 ^ 24) : x * 20642678 < 2 ^ 49 := by omega
 
 theorem product_lt (z w : Nat) (hz : z < q) (hw : w < q) : z * w < 2 ^ 24 :=
   calc z * w ≤ (q - 1) * (q - 1) := Nat.mul_le_mul (by omega) (by omega)
