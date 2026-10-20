@@ -8,7 +8,9 @@ subtle, zeroize) is disassembled from the release build of host/'s bench,
 which runs ML-KEM's KeyGen, Encaps and Decaps and ML-DSA's KeyGen, Sign and
 Verify; a div, idiv, divss or divsd in one of
 them fails the audit, except in the functions that build the public tables
-and load the kernels, which see no secret.
+and load the kernels, which see no secret, and each linked kernel's
+runtime split of a sweep into parts (`rhodium_NAME_rt_run`: the cell count,
+a shape, over the thread count), which divides public sizes only.
 
     python3 ct/host_audit.py [BINARY]
 """
@@ -22,7 +24,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 OURS = re.compile(r"rhodium|sha3|keccak|subtle|zeroize")
 PUBLIC = re.compile(r"rhodium::tables|rhodium::catalogue|rhodium::kernels::Kernels>::load|"
                     r"rhodium::kernels::Kernel>::load|rhodium::sample_ntt|rhodium::matrix|"
-                    r"rhodium::mldsa::expand_a|rhodium::mldsa::hint_unpack")
+                    r"rhodium::mldsa::expand_a|rhodium::mldsa::hint_unpack|"
+                    r"^rhodium_\w+_rt_run$")
 DIVISION = re.compile(r"\s(i?div[a-z]*|divs[sd])\s")
 
 
