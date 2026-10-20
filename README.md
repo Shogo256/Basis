@@ -398,9 +398,9 @@ the `powersave` governor's 0.8 GHz and before the gather, the Rust host took
 ## Proofs in Lean and Rocq (M7)
 
 The specification's M7 proves the arithmetic in a proof assistant, where
-layer 4 checks circuits with a solver. For ML-DSA it is done for the whole
-of both transforms, for every input, with the provers' core libraries alone
-(Lean 4.30, no Mathlib; Rocq 9.1, no standard library). The theorems:
+layer 4 checks circuits with a solver. For both standards it is done for the
+whole of both transforms, for every input, with the provers' core libraries
+alone (Lean 4.30, no Mathlib; Rocq 9.1, no standard library). The theorems:
 
 - **The kernels' forward NTT is Algorithm 41** (`rhoNtt_eq_alg41`): for
   every polynomial with coefficients in [0, q), eight table-driven layers of
@@ -408,6 +408,13 @@ of both transforms, for every input, with the provers' core libraries alone
   them, give what FIPS 204's loops give in Z_q.
 - **The kernels' inverse NTT is Algorithm 42** (`rhoIntt_eq_alg42`): the
   eight layers of `ibutterfly` and the scaling by 256^-1 = 8347681, likewise.
+- **ML-KEM's are Algorithms 9 and 10 of FIPS 203** (`Kem.rhoNtt_eq_alg9`,
+  `Kem.rhoIntt_eq_alg10`): seven layers each way with `red24` (two folds and
+  Barrett), and the scaling by 128^-1 = 3303, for every polynomial with
+  coefficients in [0, 3329). ML-KEM's seven layers are ML-DSA's first seven,
+  and its inverse layers ML-DSA's last seven, tables and indices alike, so
+  the structure proved for ML-DSA serves; `KemArith.lean` proves `red24 X =
+  X mod q` on [0, 2^24) and both butterflies.
 
 Each rests on `propext` and `Quot.sound` alone (`#print axioms`). How:
 
@@ -432,12 +439,13 @@ Each rests on `propext` and `Quot.sound` alone (`#print axioms`). How:
 
 The transcriptions of Algorithms 41 and 42, and of the kernels, were
 evaluated in Lean on a polynomial and equal `dsa_reference.py`'s `ntt` and
-`ntt_inv`, which pass NIST's vectors. Each proof was checked to fail with
-its subject changed (a fold fewer, q off by two, the `+ q` dropped from the
-upper half, a ζ taken from the wrong place). Not proved: ML-KEM (`red24` is
-checked over all 2^24 inputs by `exhaust.rs`, and the same method would
-carry over), the products and the rounding kernels, and the step from the
-transcriptions to `rhoc`'s output, which layers 1–3 test and do not prove.
+`ntt_inv`, which pass NIST's vectors, and ML-KEM's likewise equal
+`reference.py`'s. Each proof was checked to fail with its subject changed (a
+fold fewer, in red46 and in red24; q off by two; the `+ q` dropped from the
+upper half; a ζ taken from the wrong place; 3304 for 3303). Not proved: the
+products (base-case, pointwise, matrix-vector), compression and the rounding
+kernels, and the step from the transcriptions to `rhoc`'s output, which
+layers 1–3 test and do not prove.
 
 ## Where it departs from the specification
 
