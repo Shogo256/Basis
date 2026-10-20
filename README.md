@@ -426,6 +426,21 @@ alone (Lean 4.30, no Mathlib; Rocq 9.1, no standard library). The theorems:
   matrix-vector and inner products' sums, Compress_d for every d and
   Decompress_d for every d ≥ 1, and the sum and difference.
 
+**Of the sources themselves.** The functions the theorems are about are
+not transcribed by hand: `rhoc --emit-lean` writes `kernels/mldsa.rho` and
+`kernels/mlkem.rho` as Lean definitions over the integers
+(`formal/lean/Rhodium/Gen/`, by `formal/lean/generate.py`; `layer` and
+`ilayer`, which gather, are left out, their structure being proved
+above), and `LinkDsa.lean` and `LinkKem.lean` prove each generated function
+equal to the one the proofs were made on, on the inputs the kernels give
+it. The theorems are stated again of the generated definitions
+(`Dsa.srcNtt_eq_alg41`, `Dsa.srcIntt_eq_alg42`, `Dsa.source_decompose`,
+`Dsa.source_power2round`, `Dsa.source_makehint`, `Dsa.source_usehint`,
+`Dsa.source_centred`, `Kem.srcNtt_eq_alg9`, `Kem.srcIntt_eq_alg10`,
+`Kem.source_basemul`), and `tests/test_formal.py` fails when a source
+changes and the generated files are not written again (with
+`RHODIUM_LEAN=1` it builds the proofs too).
+
 No proof uses `sorry`; each rests on Lean's own axioms (`propext`,
 `Quot.sound`, and for some of the integer case splits `Classical.choice`;
 `#print axioms`). How:
@@ -464,8 +479,15 @@ red24; q off by two; the `+ q` dropped from the upper half; a ζ taken from
 the wrong place; 3304 for 3303; HighBits' wrap at 43 for 44; the quotient's
 correction dropped; 1665 for 1664 in Compress).
 
-Not proved: the step from these transcriptions to `rhoc`'s output, which
-layers 1–3 test and do not prove; and in Compress, that binary64's
+Not proved: that the binary64 machine code `rhoc` makes computes the
+integers the generated definitions do (every value is an integer under
+2^53 where the bounds above hold, and layer 3 holds the kernel to the
+64-bit fixed-point interpreter, which computes exactly those integers, on
+every recorded call: a test, not a proof); the gather that wires a layer,
+which the tables' proofs model and layers 1–3 test; the kernels' program
+blocks in `rhodium/kernels.py` and `dsa_kernels.py` (the products' sums,
+compression, scaling), whose formulas are transcribed in `KemPoint.lean`
+and `DsaPoint.lean`; and in Compress, that binary64's
 correctly rounded quotient of the integers (under 2^23) by 3329 floors to
 the integers' quotient, which holds because such a quotient is never within
 1/3329 of an integer from below but at it; the reductions over a whole
