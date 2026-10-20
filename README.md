@@ -416,7 +416,19 @@ alone (Lean 4.30, no Mathlib; Rocq 9.1, no standard library). The theorems:
   the structure proved for ML-DSA serves; `KemArith.lean` proves `red24 X =
   X mod q` on [0, 2^24) and both butterflies.
 
-Each rests on `propext` and `Quot.sound` alone (`#print axioms`). How:
+- **Every kernel that works cell by cell is its algorithm** (`DsaPoint.lean`,
+  `KemPoint.lean`), for every input in range: ML-DSA's pointwise and
+  matrix-vector products, sums and differences, Power2Round (Algorithm 35),
+  Decompose, HighBits and LowBits for both γ2 (36-38), whose division by
+  2γ2 the kernels do by a product and a power-of-two shift corrected once,
+  MakeHint as Sign calls it (39), UseHint (40) and the centred value a norm
+  takes; ML-KEM's base-case product (Algorithms 11 and 12), the
+  matrix-vector and inner products' sums, Compress_d for every d and
+  Decompress_d for every d ≥ 1, and the sum and difference.
+
+No proof uses `sorry`; each rests on Lean's own axioms (`propext`,
+`Quot.sound`, and for some of the integer case splits `Classical.choice`;
+`#print axioms`). How:
 
 - `formal/lean/Rhodium/Red46.lean`: `fold23`, `red46`, `red27`, `red_sub`,
   `combine`, `butterfly`, `isum`, `ipick` and `ibutterfly`, transcribed over
@@ -434,18 +446,30 @@ Each rests on `propext` and `Quot.sound` alone (`#print axioms`). How:
   so they agree on any values; with Z_q's halves, the kernels' butterflies
   compute them for inputs under q and return values under q, so the eight
   layers compose.
+- `DsaPoint.lean`, `KemPoint.lean`: each kernel's function transcribed and
+  set against the standard's, by `omega` over every input (the quotient by
+  2γ2 from the product and shift is the true quotient for every r < q:
+  0.7 s); PAIR's j xor 1 by computation over the 256 coefficients.
 - `formal/rocq/NttLayers.v`: the layer structure again, independently, in
   Rocq, by computation (under a second).
 
 The transcriptions of Algorithms 41 and 42, and of the kernels, were
 evaluated in Lean on a polynomial and equal `dsa_reference.py`'s `ntt` and
 `ntt_inv`, which pass NIST's vectors, and ML-KEM's likewise equal
-`reference.py`'s. Each proof was checked to fail with its subject changed (a
-fold fewer, in red46 and in red24; q off by two; the `+ q` dropped from the
-upper half; a ζ taken from the wrong place; 3304 for 3303). Not proved: the
-products (base-case, pointwise, matrix-vector), compression and the rounding
-kernels, and the step from the transcriptions to `rhoc`'s output, which
-layers 1–3 test and do not prove.
+`reference.py`'s; so do the transcriptions of Power2Round, Decompose,
+MakeHint, UseHint and mod± on 612 values with the edges, of MultiplyNTTs,
+and of Compress and Decompress at every input of every d. Each proof was
+checked to fail with its subject changed (a fold fewer, in red46 and in
+red24; q off by two; the `+ q` dropped from the upper half; a ζ taken from
+the wrong place; 3304 for 3303; HighBits' wrap at 43 for 44; the quotient's
+correction dropped; 1665 for 1664 in Compress).
+
+Not proved: the step from these transcriptions to `rhoc`'s output, which
+layers 1–3 test and do not prove; and in Compress, that binary64's
+correctly rounded quotient of the integers (under 2^23) by 3329 floors to
+the integers' quotient, which holds because such a quotient is never within
+1/3329 of an integer from below but at it; the reductions over a whole
+vector that the norms and the hint count take are a maximum and a sum.
 
 ## Where it departs from the specification
 
