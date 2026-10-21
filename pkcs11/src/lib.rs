@@ -1566,6 +1566,140 @@ mod tests {
 
     use proptest::prelude::*;
 
+    /// Every path that reads or writes through a caller's pointer, for Miri
+    /// (`cargo +nightly miri test pointer_paths`): templates, attribute
+    /// buffers by length query, too small and exact, find with fewer slots
+    /// than objects, a mechanism's parameter, the length queries and the
+    /// refusals of sign, verify and the KEM (none reaches the kernels, which
+    /// Miri cannot run), signing in parts, random bytes and PINs.
+    /// The tests that initialise the module share its one state: one at a time.
+    static MODULE: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn pointer_paths() {
+        let _one = MODULE.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("basis-miri-{}", std::process::id()));
+        std::env::set_var("BASIS_TOKEN_DIR", &dir);
+        let _ = basis_p11_Finalize(std::ptr::null_mut());
+        assert_eq!(basis_p11_Initialize(std::ptr::null_mut()), CKR_OK);
+        let mut s = 0;
+        unsafe {
+            assert_eq!(basis_p11_OpenSession(SLOT, CKF_SERIAL_SESSION | CKF_RW_SESSION, std::ptr::null_mut(), std::ptr::null_mut(), &mut s), CKR_OK);
+            let mut info = SessionInfo { slot_id: 0, state: 0, flags: 0, device_error: 0 };
+            assert_eq!(basis_p11_GetSessionInfo(s, &mut info), CKR_OK);
+            assert_eq!(info.state, CKS_RW_PUBLIC_SESSION);
+            let mut rnd = [0u8; 33];
+            assert_eq!(basis_p11_GenerateRandom(s, rnd.as_mut_ptr(), 33), CKR_OK);
+
+            // Keys imported: two ML-DSA-44 public keys and a private one, an
+            // ML-KEM-512 pair, a secret.
+            let dsa_pk = DsaParameterSet::MlDsa44.public_key_len();
+            let dsa_sk = DsaParameterSet::MlDsa44.secret_key_len();
+            let pk1 = import(s, CKO_PUBLIC_KEY, CKK_ML_DSA, CKP_ML_DSA_44, &vec![1; dsa_pk]).unwrap();
+            let _pk2 = import(s, CKO_PUBLIC_KEY, CKK_ML_DSA, CKP_ML_DSA_44, &vec![2; dsa_pk]).unwrap();
+            let sk = import(s, CKO_PRIVATE_KEY, CKK_ML_DSA, CKP_ML_DSA_44, &vec![3; dsa_sk]).unwrap();
+            let ek = import(s, CKO_PUBLIC_KEY, CKK_ML_KEM, CKP_ML_KEM_512, &vec![4; ParameterSet::MlKem512.encapsulation_key_len()]).unwrap();
+            let dk = import(s, CKO_PRIVATE_KEY, CKK_ML_KEM, CKP_ML_KEM_512, &vec![5; ParameterSet::MlKem512.decapsulation_key_len()]).unwrap();
+            assert_eq!(import(s, CKO_PUBLIC_KEY, CKK_ML_DSA, CKP_ML_DSA_44, &[1; 3]), Err(CKR_ATTRIBUTE_VALUE_INVALID));
+
+            // Attributes: length query, too small, exact, several at once.
+            let mut q = [Attribute { type_: CKA_VALUE, value: std::ptr::null_mut(), value_len: 0 }];
+            assert_eq!(basis_p11_GetAttributeValue(s, pk1, q.as_mut_ptr(), 1), CKR_OK);
+            assert_eq!(q[0].value_len as usize, dsa_pk);
+            let mut small = vec![0u8; dsa_pk - 1];
+            q[0] = Attribute { type_: CKA_VALUE, value: small.as_mut_ptr() as *mut c_void, value_len: small.len() as c_ulong };
+            assert_eq!(basis_p11_GetAttributeValue(s, pk1, q.as_mut_ptr(), 1), CKR_BUFFER_TOO_SMALL);
+            let mut exact = vec![0u8; dsa_pk];
+            let (mut class, mut label) = ([0u8; 8], [0u8; 1]);
+            let mut many = [
+                Attribute { type_: CKA_VALUE, value: exact.as_mut_ptr() as *mut c_void, value_len: exact.len() as c_ulong },
+                Attribute { type_: CKA_CLASS, value: class.as_mut_ptr() as *mut c_void, value_len: 8 },
+                Attribute { type_: CKA_LABEL, value: label.as_mut_ptr() as *mut c_void, value_len: 1 },
+                Attribute { type_: 0xdead, value: std::ptr::null_mut(), value_len: 0 },
+            ];
+            assert_eq!(basis_p11_GetAttributeValue(s, pk1, many.as_mut_ptr(), 4), CKR_ATTRIBUTE_TYPE_INVALID);
+            assert!(exact.iter().all(|&b| b == 1));
+            q[0] = Attribute { type_: CKA_VALUE, value: exact.as_mut_ptr() as *mut c_void, value_len: exact.len() as c_ulong };
+            assert_eq!(basis_p11_GetAttributeValue(s, sk, q.as_mut_ptr(), 1), CKR_ATTRIBUTE_SENSITIVE);
+
+            // Find with fewer slots than objects.
+            let (mut c, mut k) = (ul_bytes(CKO_PUBLIC_KEY), ul_bytes(CKK_ML_DSA));
+            let mut t = [attr(CKA_CLASS, &mut c), attr(CKA_KEY_TYPE, &mut k)];
+            assert_eq!(basis_p11_FindObjectsInit(s, t.as_mut_ptr(), 2), CKR_OK);
+            let mut found = [0 as Handle; 1];
+            let mut n = 0;
+            assert_eq!(basis_p11_FindObjects(s, found.as_mut_ptr(), 1, &mut n), CKR_OK);
+            assert_eq!(n, 1);
+            assert_eq!(basis_p11_FindObjects(s, found.as_mut_ptr(), 1, &mut n), CKR_OK);
+            assert_eq!(n, 1);
+            assert_eq!(basis_p11_FindObjects(s, found.as_mut_ptr(), 1, &mut n), CKR_OK);
+            assert_eq!(n, 0);
+            assert_eq!(basis_p11_FindObjectsFinal(s), CKR_OK);
+
+            // Signing: the parameter read, the length, too small a buffer,
+            // the message in parts; verifying's refusal of a short signature.
+            let mut ctx = *b"context";
+            let mut param = SignAdditionalContext { hedge_variant: CKH_HEDGE_PREFERRED, context: ctx.as_mut_ptr(), context_len: 7 };
+            // Changed below only through this pointer, as a C caller would:
+            // a direct write would retire it under Rust's aliasing rules.
+            let pp: *mut SignAdditionalContext = &mut param;
+            let mut m = Mechanism { mechanism: CKM_ML_DSA, parameter: pp as *mut c_void,
+                                    parameter_len: std::mem::size_of::<SignAdditionalContext>() as c_ulong };
+            assert_eq!(basis_p11_SignInit(s, &mut m, sk), CKR_OK);
+            let mut len = 0;
+            assert_eq!(basis_p11_Sign(s, b"m".as_ptr() as *mut _, 1, std::ptr::null_mut(), &mut len), CKR_OK);
+            assert_eq!(len as usize, DsaParameterSet::MlDsa44.signature_len());
+            let mut sig = vec![0u8; 10];
+            len = 10;
+            assert_eq!(basis_p11_Sign(s, b"m".as_ptr() as *mut _, 1, sig.as_mut_ptr(), &mut len), CKR_BUFFER_TOO_SMALL);
+            assert_eq!(basis_p11_SignUpdate(s, b"m".as_ptr() as *mut _, 1), CKR_OK);
+            assert_eq!(basis_p11_SignUpdate(s, std::ptr::null_mut(), 0), CKR_OK);
+            len = 0;
+            assert_eq!(basis_p11_SignFinal(s, std::ptr::null_mut(), &mut len), CKR_OK);
+            assert_eq!(basis_p11_Sign(s, b"m".as_ptr() as *mut _, 1, std::ptr::null_mut(), &mut len), CKR_OPERATION_ACTIVE);
+            m.parameter_len = 3;
+            assert_eq!(basis_p11_VerifyInit(s, &mut m, pk1), CKR_MECHANISM_PARAM_INVALID);
+            m.parameter_len = std::mem::size_of::<SignAdditionalContext>() as c_ulong;
+            (*pp).context_len = 256;
+            assert_eq!(basis_p11_VerifyInit(s, &mut m, pk1), CKR_MECHANISM_PARAM_INVALID);
+            (*pp).context_len = 7;
+            // The session's sign operation is still active; verify in a
+            // second session.
+            let mut s2 = 0;
+            assert_eq!(basis_p11_OpenSession(SLOT, CKF_SERIAL_SESSION, std::ptr::null_mut(), std::ptr::null_mut(), &mut s2), CKR_OK);
+            assert_eq!(basis_p11_VerifyInit(s2, &mut m, pk1), CKR_OK);
+            assert_eq!(basis_p11_VerifyUpdate(s2, b"m".as_ptr() as *mut _, 1), CKR_OK);
+            assert_eq!(basis_p11_VerifyFinal(s2, sig.as_mut_ptr(), 10), CKR_SIGNATURE_LEN_RANGE);
+
+            // The KEM: the ciphertext's length asked for; decapsulation of
+            // the wrong length, by value and by pointer.
+            let mut km = Mechanism { mechanism: CKM_ML_KEM, parameter: std::ptr::null_mut(), parameter_len: 0 };
+            let (mut cl, mut key) = (0 as c_ulong, 0);
+            assert_eq!(basis_p11_EncapsulateKey(s2, &mut km, ek, std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut cl, &mut key), CKR_OK);
+            assert_eq!(cl as usize, ParameterSet::MlKem512.ciphertext_len());
+            let mut ct = vec![0u8; 100];
+            let mut by_pointer: c_ulong = 100;
+            assert_eq!(basis_p11_DecapsulateKey(s2, &mut km, dk, std::ptr::null_mut(), 0, ct.as_mut_ptr(), &mut by_pointer, &mut key),
+                       CKR_ENCRYPTED_DATA_LEN_RANGE);
+            assert_eq!(basis_p11_DecapsulateKey(s2, &mut km, dk, std::ptr::null_mut(), 0, ct.as_mut_ptr(), 100 as *mut c_ulong, &mut key),
+                       CKR_ENCRYPTED_DATA_LEN_RANGE);
+
+            // PINs: read and refused before any key derivation.
+            let pin = *b"1234";
+            assert_eq!(basis_p11_Login(s, CKU_USER, pin.as_ptr() as *mut _, 4), CKR_USER_PIN_NOT_INITIALIZED);
+            assert_eq!(basis_p11_Login(s, CKU_USER, pin.as_ptr() as *mut _, 3), CKR_PIN_LEN_RANGE);
+            assert_eq!(basis_p11_Login(s, CKU_USER, std::ptr::null_mut(), 0), CKR_ARGUMENTS_BAD);
+            let mut label = [b' '; 32];
+            assert_eq!(basis_p11_token_info(label.as_mut_ptr()) & CKF_TOKEN_INITIALIZED, 0);
+
+            assert_eq!(basis_p11_DestroyObject(s, pk1), CKR_OK);
+            assert_eq!(basis_p11_CloseAllSessions(SLOT), CKR_OK);
+        }
+        assert_eq!(basis_p11_Finalize(std::ptr::null_mut()), CKR_OK);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+
     fn attr(type_: c_ulong, v: &mut Vec<u8>) -> Attribute {
         Attribute { type_, value: if v.is_empty() { std::ptr::null_mut() } else { v.as_mut_ptr() as *mut c_void }, value_len: v.len() as c_ulong }
     }
@@ -1596,6 +1730,7 @@ mod tests {
     /// panic out of an extern "C" function aborts the application).
     #[test]
     fn the_c_functions_take_any_input_without_panic() {
+        let _one = MODULE.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("basis-props-{}", std::process::id()));
         std::env::set_var("BASIS_TOKEN_DIR", &dir);
         assert_eq!(basis_p11_Initialize(std::ptr::null_mut()), CKR_OK);
