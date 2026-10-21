@@ -32,6 +32,17 @@ from .tables import ROWS
 DSA_CALLS = 100
 
 
+def _circuit_source(name, rho):
+    """Where a circuit's source is: ML-KEM's has red24 as red24_int (see
+    kernels.circuit_text), written beside the kernel's; ML-DSA's is the
+    kernel's own."""
+    if name.startswith("dsa_"):
+        return rho
+    path = rho.with_name(f"{name}.circuit.rho")
+    path.write_text(kernels.circuit_text(rho.read_text(encoding="utf-8")), encoding="utf-8")
+    return path
+
+
 def _family(name):
     """(the kernel loader, the tables) of ML-KEM or of ML-DSA."""
     if name.startswith("dsa_"):
@@ -70,6 +81,7 @@ class Recorder:
             index = {
                 "kernel": name,
                 "source": str(k.rho),
+                "circuit_source": str(_circuit_source(name, k.rho)),
                 "inputs": [{"name": n, "cells": c, "table": n in ROWS} for n, c in spaces],
                 "tables": {n: ROWS[n].tolist() for n, _ in spaces if n in ROWS},
                 "output_cells": int(np.prod(k.output_shape)),

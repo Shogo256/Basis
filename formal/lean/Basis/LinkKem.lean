@@ -19,6 +19,16 @@ theorem gen_red_sub (x : Nat) : Gen.Mlkem.«red_sub» (x : Int) = (redSub x : In
   unfold Gen.Mlkem.«red_sub» redSub q
   split <;> split <;> omega
 
+theorem gen_red24_int (x : Nat) : Gen.Mlkem.«red24_int» (x : Int) = (red24Int x : Int) := by
+  unfold Gen.Mlkem.«red24_int» red24Int
+  rw [show (x : Int) - (x : Int) * 20642678 / 68719476736 * 3329 =
+      ((x - x * 20642678 / 68719476736 * 3329 : Nat) : Int) by omega, gen_red_sub]
+
+/-- The circuits' red24, as rhoc reads it from mlkem.rho, is X mod q on
+every input under 2^24: what the kernels' red24 computes. -/
+theorem source_red24_int (x : Nat) (h : x < 2 ^ 24) : Gen.Mlkem.«red24_int» (x : Int) = (x % q : Nat) := by
+  rw [gen_red24_int, red24Int_eq_red24 x h]; rfl
+
 theorem gen_combine (f fp t u : Int) : Gen.Mlkem.«combine» f fp t u = combine f fp t u := by
   unfold Gen.Mlkem.«combine» combine Gen.Mlkem.«red_sub» redSubI ind q
   simp only [decide_eq_true_eq]

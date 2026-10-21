@@ -8,6 +8,7 @@
 //!     exhaust MLKEM_RHO
 
 use rho_lang::interp::{interpret, Env, Grid};
+use rho_lang::numeric::Fixed;
 use rho_lang::parser::parse_rho_program;
 
 fn main() {
@@ -31,5 +32,18 @@ fn main() {
     let fout = interpret(&block, &fenv, 0.0).unwrap()["OUTPUT"].cells.clone();
     let fwrong = fout.iter().enumerate().filter(|(x, v)| **v != (*x as u64 % 3329) as f32).count();
     println!("single: {} of 2^24 inputs give x mod 3329 ({fwrong} do not), {:.1} s", fout.len() - fwrong, started.elapsed().as_secs_f64());
+    // The circuits' red24_int, in binary64 and in the 64-bit fixed point
+    // the circuits compute in.
+    let int_source = format!("{definitions}{{\n    X:◯ □ 4096 4096\n    (red24_int X) → =\n}}\n");
+    let int_block = parse_rho_program(&int_source).unwrap();
+    let started = std::time::Instant::now();
+    let iout = interpret(&int_block, &env, 0.0).unwrap()["OUTPUT"].cells.clone();
+    let iwrong = iout.iter().enumerate().filter(|(x, v)| **v != (*x as u64 % 3329) as f64).count();
+    let mut qenv: Env<Fixed<64, 0>> = Env::new();
+    qenv.insert("X".to_string(), Grid::from(vec![4096, 4096], cells.iter().map(|&v| Fixed::<64, 0>::from_f64(v)).collect()));
+    let qout = interpret(&int_block, &qenv, 0.0).unwrap()["OUTPUT"].cells.clone();
+    let qwrong = qout.iter().enumerate().filter(|(x, v)| v.raw != (*x as u64 % 3329) as i64).count();
+    println!("red24_int, binary64 and fixed 64.0: {} and {} of 2^24 give x mod 3329, {:.1} s", iout.len() - iwrong, qout.len() - qwrong, started.elapsed().as_secs_f64());
+    let wrong = wrong + iwrong + qwrong;
     std::process::exit(if wrong + fwrong == 0 { 0 } else { 1 });
 }

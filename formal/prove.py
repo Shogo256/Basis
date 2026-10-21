@@ -42,7 +42,9 @@ HALF = lambda n: [f"{n} >= 0", f"{n} <= 1"]
 # product of two values under q, so under q^2 < 2^24, where red24 is proved;
 # what the other parts take as T, ZR, GAP, AB, ... is such a red24's result.
 CASES = {
-    "red24": (
+    # The circuits' red24 (the kernels' multiplies by 1/q in single
+    # precision, which no whole-number circuit holds; see kernels/mlkem.rho).
+    "red24_int": (
         ["X"],
         ["X >= 0", "X < 64'sd16777216"],
         "X % 3329",
@@ -94,7 +96,7 @@ CASES = {
 # Every part, which together cover the kernels' arithmetic; the whole
 # functions (butterfly, ibutterfly, bmul) are named explicitly, being far
 # slower for the solver: a product of two free values meets a reduction.
-PARTS = ["red24", "red_sub", "combine", "isum", "ipick", "bsum"]
+PARTS = ["red24_int", "red_sub", "combine", "isum", "ipick", "bsum"]
 
 # ML-DSA (FIPS 204), q = 8380417: each function of kernels/mldsa.rho on one
 # cell, its meaning written with SystemVerilog's % and / on 64-bit integers.

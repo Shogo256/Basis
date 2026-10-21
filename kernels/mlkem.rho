@@ -19,6 +19,15 @@
 /* [0, 2q) → [0, q). Largest intermediate 2q. */
 red_sub:{ X (X - (3329.0 × (ind (X >= 3329.0)))) }
 
+/* [0, 2^24) → [0, q) in whole numbers, for circuits: Barrett with m =
+   ⌊2^36 / q⌋ = 20642678, the quotient ⌊X·m / 2^36⌋ exact or one short for
+   every X < 2^24, then red_sub. Largest intermediate X·m < 2^48.4, so a
+   64-bit circuit. The kernels use red24 below (single precision, the
+   reciprocal of q); a circuit's source has red24 replaced by this
+   (basis/kernels.py, `circuit_source`). Both give X mod q on every input,
+   checked on all 2^24 of them and proved in formal/. */
+red24_int:{ X (red_sub (X - ((⌊((X × 20642678.0) / 68719476736.0)) × 3329.0))) }
+
 /* (-q, 2q) → [0, q): one subtraction or one addition of q. */
 rfix:{ R ((R + (3329.0 × (ind (R < 0.0)))) - (3329.0 × (ind (R >= 3329.0)))) }
 

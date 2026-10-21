@@ -25,6 +25,24 @@ def red24 (x : Nat) : Nat := x % q
 
 theorem red24_mod (x : Nat) (_ : x < 2 ^ 24) : red24 x = x % q := rfl
 
+/-- `red24_int:{ X (red_sub (X - ((⌊((X × 20642678.0) / 68719476736.0)) × 3329.0))) }`:
+the circuits' red24, Barrett with m = ⌊2^36 / q⌋, in whole numbers. -/
+def red24Int (x : Nat) : Nat := redSub (x - x * 20642678 / 68719476736 * 3329)
+
+/-- The quotient is exact or one short on [0, 2^24), so one red_sub
+finishes: the circuits' red24 is the kernels' (both X mod q). -/
+theorem red24Int_eq_red24 (x : Nat) (h : x < 2 ^ 24) : red24Int x = red24 x := by
+  unfold red24Int red24 redSub q
+  have h1 : x * 20642678 / 68719476736 * 3329 ≤ x := by omega
+  have h2 : x - x * 20642678 / 68719476736 * 3329 < 2 * 3329 := by omega
+  have e : (x - x * 20642678 / 68719476736 * 3329) % 3329 = x % 3329 := by
+    have := Nat.sub_mul_mod (n := 3329) (k := x * 20642678 / 68719476736) (x := x) (by omega)
+    rwa [Nat.mul_comm 3329] at this
+  split <;> omega
+
+/-- Its largest intermediate, X·m, is under 2^49: a 64-bit circuit holds it. -/
+theorem red24Int_product_lt (x : Nat) (h : x < 2 ^ 24) : x * 20642678 < 2 ^ 49 := by omega
+
 theorem product_lt (z w : Nat) (hz : z < q) (hw : w < q) : z * w < 2 ^ 24 :=
   calc z * w ≤ (q - 1) * (q - 1) := Nat.mul_le_mul (by omega) (by omega)
     _ < 2 ^ 24 := by decide

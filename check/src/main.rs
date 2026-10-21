@@ -33,6 +33,9 @@ struct Call {
 
 struct Trace {
     source: PathBuf,
+    /// A circuit's source: ML-KEM's has red24 as red24_int (whole numbers);
+    /// ML-DSA's is the kernel's own.
+    circuit_source: PathBuf,
     /// Input spaces in the kernel's order, with their cells.
     inputs: Vec<(String, usize)>,
     output_cells: usize,
@@ -59,6 +62,8 @@ fn read_trace(dir: &Path, kernel: &str) -> Trace {
         inputs.push((name, cells));
     }
     let output_cells = index["output_cells"].as_u64().unwrap() as usize;
+    let source = PathBuf::from(index["source"].as_str().unwrap());
+    let circuit_source = index["circuit_source"].as_str().map(PathBuf::from).unwrap_or_else(|| source.clone());
     let count = index["calls"].as_u64().unwrap() as usize;
     let mut at = 0;
     let mut calls = Vec::new();
@@ -75,7 +80,8 @@ fn read_trace(dir: &Path, kernel: &str) -> Trace {
     }
     assert_eq!(at, raw.len(), "{kernel}.bin is not {count} calls of the listed spaces");
     Trace {
-        source: PathBuf::from(index["source"].as_str().unwrap()),
+        source,
+        circuit_source,
         inputs,
         output_cells,
         calls,
@@ -147,15 +153,17 @@ fn main() {
     }
 
     let width = 64;
-    // ML-KEM's kernels are single precision, and red24 multiplies by 1/q,
-    // which no whole-number fixed point holds: the second leg there is the
-    // interpreter in single precision against binary64 (both must give the
-    // same whole numbers), and its circuits are not compared.
+    // ML-KEM's kernels are single precision and their red24 multiplies by
+    // 1/q, which no whole-number fixed point holds: the kernel is held to
+    // the interpreter in single precision, and the fixed point and the
+    // circuit run the circuit's source, red24 as red24_int, held to the
+    // kernel's source in binary64 (the same whole numbers, X mod q both).
     let is_single = !kernel.starts_with("dsa_");
-    let circuit_dir = if is_single { None } else { circuit_dir };
+    let circuit_text = std::fs::read_to_string(&trace.circuit_source).unwrap();
+    let circuit_block = parse_rho_program(&circuit_text).unwrap_or_else(|e| panic!("{kernel}: {e}"));
     let circuit = circuit_dir.as_ref().map(|_| {
         let emit = if fuse { sv::emit_fused } else { sv::emit };
-        emit(&block, 0.0, None, sv::Numbers::Fixed { width, frac: 0 })
+        emit(&circuit_block, 0.0, None, sv::Numbers::Fixed { width, frac: 0 })
             .unwrap_or_else(|e| panic!("{kernel}: the circuit was refused: {e}"))
     });
 
@@ -179,13 +187,11 @@ fn main() {
         } else {
             eprintln!("{kernel} call {n}: the compiled kernel differs from the interpreter");
         }
-        let fixed: Vec<f64> = if is_single { meant.clone() } else { fixed::<64>(&block, &given) };
-        if bits(&fixed) == bits(&meant64) {
+        let fixed: Vec<f64> = fixed::<64>(&circuit_block, &given);
+        if bits(&fixed) == bits(&meant64) && (!is_single || bits(&meant) == bits(&meant64)) {
             fixed_ok += 1;
-        } else if is_single {
-            eprintln!("{kernel} call {n}: single precision differs from binary64");
         } else {
-            eprintln!("{kernel} call {n}: fixed point differs from binary64");
+            eprintln!("{kernel} call {n}: fixed point (or single precision) differs from binary64");
         }
         if let (Some(c), Some(cdir)) = (&circuit, &circuit_dir) {
             let ports: Vec<Vec<f64>> = c.inputs.iter().map(|(name, _)| call.inputs[name].clone()).collect();
@@ -211,7 +217,7 @@ fn main() {
         ),
         None => String::new(),
     };
-    let second = if is_single { "single = binary64" } else { "fixed = binary64" };
+    let second = if is_single { "single = fixed = binary64" } else { "fixed = binary64" };
     println!("{kernel}: {calls} calls, kernel = interpreter {so_ok}/{calls}, {second} {fixed_ok}/{calls}{circuit_part}");
     let all = so_ok == calls && fixed_ok == calls && (circuit.is_none() || circuit_ok == calls);
     std::process::exit(if all { 0 } else { 1 });

@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 
@@ -180,6 +181,23 @@ def _stamp():
     path = rhoc()
     st = os.stat(path)
     return f"{path}:{st.st_size}:{st.st_mtime_ns}"
+
+
+# A circuit's source: red24 as red24_int, whole numbers only (see
+# kernels/mlkem.rho); the kernels' own red24 multiplies by 1/q.
+CIRCUIT_RED24 = "red24:{ X (red24_int X) }"
+
+
+def circuit_text(text):
+    """A kernel source with its red24 made red24_int, for a circuit."""
+    made, count = re.subn(r"^red24:\{.*\}$", CIRCUIT_RED24, text, flags=re.M)
+    if count != 1:
+        raise ValueError("no single definition of red24 to replace")
+    return made
+
+
+def circuit_source(name):
+    return circuit_text(source(name))
 
 
 def build(name, extra=(), text=None):

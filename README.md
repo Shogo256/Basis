@@ -53,7 +53,7 @@ assert dsa.verify(pk, b"message", sig, b"context")
 
 | Path | What |
 |---|---|
-| `kernels/mlkem.rho` | The functions: the reductions `red_sub`, `red24`; the forward layer `combine`, `butterfly`, `layer`; the inverse `isum`, `ipick`, `ibutterfly`, `ilayer`; the base-case product `bsum`, `bmul` |
+| `kernels/mlkem.rho` | The functions: the reductions `red_sub`, `red24` (the kernels', in single precision) and `red24_int` (the circuits', in whole numbers); the forward layer `combine`, `butterfly`, `layer`; the inverse `isum`, `ipick`, `ibutterfly`, `ilayer`; the base-case product `bsum`, `bmul` |
 | `basis/kernels.py` | Each kernel as those functions plus declarations and calls, per shape; compiled by `rhoc`, called through `rho_kernel_exec_spaces` |
 | `basis/tables.py` | The public tables: for each NTT layer its row of ζ (in forward and in inverse order), of partners and of halves; the pair, parity and γ tables |
 | `kernels/mldsa.rho` | ML-DSA's functions: the reductions `red_sub`, `fold23`, `red46`, `red27`; the NTT's `combine`, `butterfly`, `layer` and inverse `isum`, `ipick`, `ibutterfly`, `ilayer`; `p2r_high`, `p2r_low`; the high and low bits for each γ2; both hints; `centred` |
@@ -64,7 +64,7 @@ assert dsa.verify(pk, b"message", sig, b"context")
 | `basis/reference.py`, `basis/dsa_reference.py` | FIPS 203 and FIPS 204 transcribed line by line in Python integers: the oracles, sharing nothing with the kernels |
 | `tests/` | Layers 1 and 2: every kernel against the reference, the NTT's algebra, NIST's ACVP vectors, OpenSSL |
 | `basis/trace.py`, `basis/jaxcheck.py`, `check/` | Layer 3: the kernel, the interpreter, fixed point, the circuit (as written and fused) and JAX on every recorded ACVP call |
-| `formal/prove.py`, `check/src/bin/exhaust.rs` | Layer 4: the arithmetic's circuits proved by sby and bitwuzla (`--dsa`: ML-DSA's, 64 bits wide); `red24` over all 2^24 inputs |
+| `formal/prove.py`, `check/src/bin/exhaust.rs` | Layer 4: the arithmetic's circuits proved by sby and bitwuzla (`--dsa`: ML-DSA's, 64 bits wide); `red24` and `red24_int` over all 2^24 inputs |
 | `pkcs11/` | Both as a PKCS#11 3.2 module, `libbasis_pkcs11.so`: a soft token on the Rust host, to be replaced by the hardware behind the same interface |
 | `ct/` | Layer 5: the constant-time lint and code audit, and a dudect-style timing test; `host_audit.py`, the Rust host's division audit |
 | `check/src/bin/synth.rs` | Area and clock of a kernel's circuit on an ECP5 (Yosys, nextpnr) |
@@ -107,8 +107,9 @@ Circuits and side channels are designed outside Basis (see Scope, below);
 their checks are kept and still run, but are no longer part of these:
 `scripts/layer3.sh` without `--no-circuit`, `python3 formal/prove.py`
 (`--dsa`), `python3 ct/audit.py`, `ct/dudect.py`, `ct/host_audit.py`. The
-circuit and dudect harnesses take binary64 kernels and were not carried
-over to ML-KEM's single-precision ones.
+circuit checks follow ML-KEM's single-precision kernels through
+`red24_int` (Layer 3, below); the dudect harness takes binary64 kernels
+and was not carried over to them.
 
 ```bash
 cd host && cargo test --release && target/release/bench && target/release/dudect
@@ -127,7 +128,10 @@ constant-time audits) are being designed as a separate system, and are not
 part of Basis's checks from 2026-10-21; the kernels are still compiled
 with `rhoc --constant-time`, which costs nothing. The circuits' and timing
 tests' results below are a record of what they showed when they were run,
-and some predate the latest reductions (said where).
+and some predate the latest reductions (said where). The circuit checks are kept
+runnable, so that hardware designed beside Basis has a reference to check
+against: layer 3 with circuits and the circuits' proofs follow the kernels
+as they change.
 
 ## Results
 
@@ -157,8 +161,22 @@ equals the kernel — bit for bit, every call of every kernel (`scripts/layer3.s
 --no-circuit`, with ML-DSA's, 4 min). Before the kernels were single
 precision (see Speed), the second leg was the interpreter in 64-bit fixed
 point (32-bit while every value was under 2^29), and the circuits at that
-width, as written and fused, equalled it on every call too; red24's
-reciprocal is no whole number, so neither applies now.
+width, as written and fused, equalled it on every call too.
+
+The kernels' red24 multiplies by a reciprocal no circuit holds in whole
+numbers, so ML-KEM has two tracks from one source: the kernels take
+`red24`, and the circuits and fixed point take `red24_int`, one Barrett
+with m = ⌊2^36 / q⌋, which `basis/trace.py` substitutes for it in
+`NAME.circuit.rho`. The two are equal, X mod q, on every input under 2^24
+(checked over all 2^24 in binary64 and 64-bit fixed point, and proved in
+Lean, below), so the third leg on ML-KEM is single = fixed = binary64:
+the compiled kernel's precision on its source, 64-bit fixed point on the
+circuits' source, and binary64 on the kernel's. With the circuits
+(`scripts/layer3.sh`, 2026-10-21, its 184 circuit runs six at a time,
+24 min on 8 cores), the circuit, as written and fused, equals fixed point
+on every call of all 92 kernels: ML-KEM's 33 (1,872 calls) and ML-DSA's
+59 (4,988 calls), each twice. The hardware being designed beside Basis
+can take `red24_int` and these runs as its reference.
 
 **Layer 4, the circuits proved.** sby with bitwuzla, every input in range at
 once, on the RTL and on the netlist Yosys synthesises:
@@ -166,6 +184,7 @@ once, on the RTL and on the netlist Yosys synthesises:
 | Function | Meaning | RTL | Netlist |
 |---|---|---|---|
 | `red24` | x mod q for every x < 2^24 | PASS, 132 s | PASS, 147 s |
+| `red24_int` | x mod q for every x < 2^24 | PASS, 141 s | PASS, 299 s |
 | `red_sub` | x mod q for every x < 2q | PASS, 1 s | PASS, 1 s |
 | `combine` | f + T, f' - T mod q (Algorithm 9) | PASS, 1 s | PASS, 5 s |
 | `isum`, `ipick` | f + f', f - f' mod q; the choice (Algorithm 10) | PASS, 1 s, 1 s | PASS, 4 s, 2 s |
@@ -178,7 +197,9 @@ netlist). The `red24` the kernels use now multiplies by 1/q in single
 precision, which no whole-number circuit holds; it is checked on every one
 of its 2^24 inputs instead, through the compiled kernel
 (`tests/test_arith.py`) and the interpreter at both precisions
-(`check/src/bin/exhaust.rs`).
+(`check/src/bin/exhaust.rs`). The `red24_int` row is of the circuits'
+red24 as it is now (2026-10-21); Yosys took 19 min to synthesise its
+netlist, and with its meaning one off it fails in 1 s.
 
 Every red24 in the kernels reduces a product of two values under q, so under
 q^2 < 2^24; the parts compose into `butterfly`, `ibutterfly` and `bmul`.
@@ -569,7 +590,11 @@ it. The theorems are stated again of the generated definitions
 `Dsa.source_power2round`, `Dsa.source_makehint`, `Dsa.source_usehint`,
 `Dsa.source_centred`; ML-KEM's red24 is not generated, its reciprocal
 being no whole number, nor what calls it, so ML-KEM's transforms and
-base-case product are proved of their transcriptions). The kernels' programs, which `basis/kernels.py`
+base-case product are proved of their transcriptions). The circuits'
+`red24_int` is generated, and `source_red24_int` proves it X mod q on
+every input under 2^24, and so equal to the kernels' red24
+(`red24Int_eq_red24`); its widest intermediate is under 2^49
+(`red24Int_product_lt`). The kernels' programs, which `basis/kernels.py`
 and `dsa_kernels.py` wrap around those functions, are generated too
 (`--lean-program-only`; `Gen/MlkemKernels.lean`, `Gen/MldsaKernels.lean`):
 the 51 that work cell by cell, from compression to the hints and the
