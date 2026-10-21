@@ -66,6 +66,8 @@ assert dsa.verify(pk, b"message", sig, b"context")
 | `basis/trace.py`, `basis/jaxcheck.py`, `check/` | Layer 3: the kernel, the interpreter, fixed point, the circuit (as written and fused) and JAX on every recorded ACVP call |
 | `formal/prove.py`, `check/src/bin/exhaust.rs` | Layer 4: the arithmetic's circuits proved by sby and bitwuzla (`--dsa`: ML-DSA's, 64 bits wide); `red24` and `red24_int` over all 2^24 inputs |
 | `pkcs11/` | Both as a PKCS#11 3.2 module, `libbasis_pkcs11.so`: a soft token on the Rust host, to be replaced by the hardware behind the same interface |
+| `formal/z3/exact.py` | That the kernels' floating point computes the integers Lean's proofs are about: Z3 over the sources, bounds and every input |
+| `formal/tla/Token.tla` | The PKCS#11 token as several processes share it, checked by TLC |
 | `ct/` | Layer 5: the constant-time lint and code audit, and a dudect-style timing test; `host_audit.py`, the Rust host's division audit |
 | `check/src/bin/synth.rs` | Area and clock of a kernel's circuit on an ECP5 (Yosys, nextpnr) |
 | `vectors/acvp/` | NIST's ACVP vectors for FIPS 203 and FIPS 204 (provenance and hashes in `vectors/README.md`) |
@@ -564,6 +566,27 @@ each without the fix. The C client plays the other process with
 `basis-token` and checks each case; the module from before the fix fails
 seven of those checks.
 
+The module is entered through raw pointers from C and reads files anyone
+with the directory can change, and a panic in either path aborts the
+application that loaded it. Property tests (`proptest`, in `src/lib.rs`
+and `src/store.rs`) drive the C functions with any template, key bytes of
+any key's length, contexts and hedging values, real keys against junk
+ciphertexts and signatures, and attribute buffers of any size, and feed
+the store any token record and object file: nothing panics, no attribute
+is written past its buffer, no private key's value comes out (the test
+counts what each call returned, so that cases stopping at an import do not
+pass for coverage). The C client's 132 checks pass with the module's C
+side and the client built with AddressSanitizer and UndefinedBehavior-
+Sanitizer, which report nothing. Miri (nightly) runs `pointer_paths`,
+every path that reads or writes through a caller's pointer short of the
+kernels, which it cannot run: no undefined behaviour under Stacked Borrows
+or Tree Borrows. It found one in that test's first version, which wrote a
+mechanism parameter directly while the module held a pointer to it.
+
+```bash
+cd pkcs11 && MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri test --lib pointer_paths
+```
+
 What a soft token cannot do: the master key and the keys in use are in the
 process's memory while the user is logged in, and nothing limits guesses at
 a stolen directory's PINs but Argon2's cost, so the PINs had best be long.
@@ -729,21 +752,47 @@ last red_sub dropped, or its shift by 2^35 for 2^36; q off by two; the `+ q` dro
 the wrong place; 3304 for 3303; HighBits' wrap at 43 for 44; the quotient's
 correction dropped; 1665 for 1664 in Compress).
 
-Not proved: that the binary64 machine code `rhoc` makes computes the
-integers the generated definitions do (every value is an integer under
-2^53 where the bounds above hold, and layer 3 holds the kernel to the
-64-bit fixed-point interpreter, which computes exactly those integers, on
-every recorded call: a test, not a proof); the gather that wires a layer,
+**From whole numbers to floating point** (`formal/z3/exact.py`,
+`tests/test_exact.py`). Lean proves the functions over the integers; the
+kernels compute them in floating point, ML-DSA's in binary64 and ML-KEM's
+in single precision. That IEEE 754 arithmetic on these expressions gives
+the integers is proved three ways, the expressions read from the sources
+(`kernels/*.rho`, Compress and Decompress from `basis/kernels.py`), and
+each check run with its whole-number side one off as well, which must
+fail:
+
+- Bounds, for all 43 functions (26 s): every intermediate value, by
+  interval arithmetic split over each value of a half, hint or parity
+  input, is under 2^53 for ML-DSA and 2^24 for ML-KEM, where IEEE
+  addition, subtraction and product of integers are exact and a quotient
+  by a power of two and its floor are too. Where intervals cannot see it,
+  Z3 proves over the integers what they need: the reductions' ranges
+  (`red_sub`, `fold23`, `barrett39`, `red27`, `rfix`), and that every call
+  passes arguments in its callee's domain (Barrett's dividend in [0, 2q)
+  for its last `red_sub`, `fold23`'s output in `barrett39`'s domain).
+- Every input, in IEEE single precision, for ML-KEM's one-input
+  functions: `red24`, the product by a rounded 1/q that no bound makes
+  exact, is X mod q on all 2^24 inputs (10 s); Compress and Decompress
+  are FIPS 203's for every d on all of theirs. This replaces the argument
+  that Compress's rounded quotient floors right.
+- Directly, IEEE arithmetic (round to nearest even) against the integers
+  for every input in range, by Z3, or by bitwuzla on Z3's query where Z3
+  had not finished in a minute: 34 of the 43, from a second to 54
+  minutes each. Not finished in an hour: ML-DSA's `fold23`, `red46`,
+  `butterfly`, `ibutterfly` and `makehint_88`, ML-KEM's `butterfly`,
+  `ibutterfly` and `bmul` (the bounds cover them) and `red24` (every input
+  does).
+
+Not proved: that the machine code `rhoc` makes computes the IEEE
+arithmetic of these expressions (layer 3 holds the kernel to the
+interpreters on every recorded call: a test, not a proof); the gather that wires a layer,
 which the tables' proofs model and layers 1–3 test; the kernels' program
 blocks that gather or fold (the transforms' wiring, ML-KEM's
 matrix-vector and inner products' sums over k, the norms and the hint
 count, the inverse's scaling after its layers), whose formulas are
-transcribed in `KemPoint.lean`, `DsaPoint.lean` and the NTT files; and in
-Compress, that binary64's
-correctly rounded quotient of the integers (under 2^23) by 3329 floors to
-the integers' quotient, which holds because such a quotient is never within
-1/3329 of an integer from below but at it; the reductions over a whole
-vector that the norms and the hint count take are a maximum and a sum.
+transcribed in `KemPoint.lean`, `DsaPoint.lean` and the NTT files; the
+reductions over a whole vector that the norms and the hint count take are
+a maximum and a sum.
 
 ## Where it departs from the specification
 
