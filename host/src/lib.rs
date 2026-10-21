@@ -6,7 +6,7 @@
 //! byte encoding, the control flow of KeyGen / Encaps / Decaps and the
 //! implicit rejection. Every operation on coefficients mod q — NTT, the
 //! products, sums, compression — is a call to a compiled ρ kernel, the same
-//! kernels and in the same order as rhodium/mlkem.py, the host the five
+//! kernels and in the same order as basis/mlkem.py, the host the five
 //! layers of checks were run on.
 //!
 //! Constant time. No branch, index or division depends on a secret. The
@@ -19,7 +19,7 @@
 //! the kernels leave on the stack is overwritten by [`MlKem::zeroize`].
 //!
 //! ```no_run
-//! use rhodium::{MlKem, ParameterSet};
+//! use basis::{MlKem, ParameterSet};
 //!
 //! let kem = MlKem::new(ParameterSet::MlKem768).unwrap();
 //! let (ek, dk) = kem.keygen().unwrap();

@@ -235,7 +235,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rhodium-check"
+name = "basis-check"
 version = "0.1.0"
 dependencies = [
  "rho-lang",

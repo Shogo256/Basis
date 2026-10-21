@@ -25,7 +25,7 @@ import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from rhodium import dsa_kernels, kernels  # noqa: E402
+from basis import dsa_kernels, kernels  # noqa: E402
 
 Q = 3329
 DQ = 8380417

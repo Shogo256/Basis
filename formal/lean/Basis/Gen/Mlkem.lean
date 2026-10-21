@@ -3,7 +3,7 @@ Written by `rhoc --emit-lean` from mlkem.rho: its functions over the
 integers. Not to be edited; written again from the source.
 -/
 
-namespace Rhodium.Gen.Mlkem
+namespace Basis.Gen.Mlkem
 
 def «red_sub» («X» : Int) : Int :=
   («X» - ((3329 : Int) * (if «X» ≥ (3329 : Int) then (1 : Int) else 0)))
@@ -35,4 +35,4 @@ def «bsum» («AB» : Int) («GAP» : Int) («ABP» : Int) («APB» : Int) («O
 
 -- `bmul` (line 88) is not emitted: a call of `red24`, which is not emitted.
 
-end Rhodium.Gen.Mlkem
+end Basis.Gen.Mlkem

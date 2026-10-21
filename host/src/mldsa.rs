@@ -4,7 +4,7 @@
 //! As for ML-KEM, the host owns hashing, sampling, byte packing and the
 //! control flow of KeyGen, Sign (its rejection loop included) and Verify,
 //! and every operation on coefficients mod q is a ρ kernel, the same and in
-//! the same order as rhodium/mldsa.py.
+//! the same order as basis/mldsa.py.
 //!
 //! Constant time. Coefficients that hold secrets are unpacked, offset and
 //! taken mod q with shifts and masks, never a branch or a division. What
@@ -15,7 +15,7 @@
 //! ρ' (the rejected bytes are discarded), and SampleInBall's on c̃.
 //!
 //! ```no_run
-//! use rhodium::{DsaParameterSet, MlDsa};
+//! use basis::{DsaParameterSet, MlDsa};
 //!
 //! let dsa = MlDsa::new(DsaParameterSet::MlDsa65).unwrap();
 //! let (pk, sk) = dsa.keygen().unwrap();

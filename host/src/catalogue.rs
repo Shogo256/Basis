@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The kernels' programs. Each kernel is kernels/mlkem.rho (the functions)
 //! followed by a block of declarations and calls, one per shape, written
-//! here exactly as rhodium/kernels.py writes it: tests/kernels.rs holds the
+//! here exactly as basis/kernels.py writes it: tests/kernels.rs holds the
 //! two to the same text, so the kernels this host loads are the ones the
 //! five layers of checks were run on.
 //!
@@ -117,7 +117,7 @@ fn sub(rows: usize) -> Vec<String> {
 }
 
 /// Every kernel the three parameter sets use, by name, in the order
-/// rhodium/kernels.py lists them.
+/// basis/kernels.py lists them.
 pub fn catalogue() -> Vec<(String, Vec<String>)> {
     let mut progs = Vec::new();
     for k in [2, 3, 4] {
@@ -158,7 +158,7 @@ pub fn table_names() -> Vec<String> {
     names
 }
 
-// --- ML-DSA (FIPS 204), as rhodium/dsa_kernels.py writes it ---------------------------------
+// --- ML-DSA (FIPS 204), as basis/dsa_kernels.py writes it ---------------------------------
 
 const DSA_LAYERS: usize = 8;
 
@@ -232,7 +232,7 @@ fn dsa_usehint(rows: usize, g: u32) -> Vec<String> {
 }
 
 /// Every ML-DSA kernel the three parameter sets use, by name, in the order
-/// rhodium/dsa_kernels.py lists them.
+/// basis/dsa_kernels.py lists them.
 pub fn dsa_catalogue() -> Vec<(String, Vec<String>)> {
     let mut progs: Vec<(String, Vec<String>)> = Vec::new();
     let mut put = |name: String, body: Vec<String>| {

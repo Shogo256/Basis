@@ -1,4 +1,4 @@
-import Rhodium.NttLayers
+import Basis.NttLayers
 
 /-!
 ML-DSA's forward NTT as the kernels compute it is FIPS 204's Algorithm 41,
@@ -6,7 +6,7 @@ for every input polynomial with coefficients in [0, q).
 
 The kernels run a layer as one sweep over the 256 cells: each cell finds
 its partner, its half and its ζ in three public rows (PARTNER, UPPER, ZETA,
-built by `build_tables` in rhodium/dsa_kernels.py) and computes `butterfly`
+built by `build_tables` in basis/dsa_kernels.py) and computes `butterfly`
 of kernels/mldsa.rho (`Red46.lean`). Algorithm 41 instead runs nested loops
 over blocks, updating the array in place. The proof:
 
@@ -24,7 +24,7 @@ over blocks, updating the array in place. The proof:
     lake build
 -/
 
-namespace Rhodium.Dsa
+namespace Basis.Dsa
 
 variable {α : Type} [Inhabited α]
 
@@ -231,4 +231,4 @@ theorem rhoNtt_eq_alg41 (w : List Nat) (hl : w.length = 256) (hw : Reduced w) :
   rw [rhoLayer_eq 6 _ (kLayer_reduced 5 _)]
   rw [rhoLayer_eq 7 _ (kLayer_reduced 6 _)]
 
-end Rhodium.Dsa
+end Basis.Dsa

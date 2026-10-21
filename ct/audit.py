@@ -26,8 +26,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from rhodium import dsa_kernels, kernels  # noqa: E402
-from rhodium.tables import ROWS  # noqa: E402
+from basis import dsa_kernels, kernels  # noqa: E402
+from basis.tables import ROWS  # noqa: E402
 
 TRANSCENDENTAL = re.compile(r"call [^@]*@(llvm\.)?(sqrt|exp|exp2|log|log2|log10|sin|cos|pow)\b")
 FDIV = re.compile(r"= fdiv (?:fast )?(?:<\d+ x )?double>? (%[\w.]+|[-\w.]+), (.+)$")

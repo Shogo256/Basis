@@ -12,7 +12,7 @@ decides the linear arithmetic, quotients by constants included.
     lake build   (in formal/lean)
 -/
 
-namespace Rhodium.Dsa
+namespace Basis.Dsa
 
 def q : Nat := 8380417
 
@@ -184,4 +184,4 @@ theorem ibutterfly_upper (f fp z : Nat) (hf : f < q) (hfp : fp < q) (hz : z < q)
 theorem scale_lt (x : Nat) (hx : x < q) : x * 8347681 < 2 ^ 46 := by
   unfold q at hx; omega
 
-end Rhodium.Dsa
+end Basis.Dsa

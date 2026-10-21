@@ -2,7 +2,7 @@
  * The arithmetic of ML-KEM (FIPS 203) over R_q = Z_3329[X]/(X^256 + 1).
  *
  * Definitions only: every kernel is these functions plus a block of
- * declarations and calls, generated per shape by rhodium/kernels.py.
+ * declarations and calls, generated per shape by basis/kernels.py.
  *
  * Rules this file keeps (checked by `rhoc --constant-time`):
  *   - no `/` or `|` by anything but a constant, no sqrt or transcendentals;

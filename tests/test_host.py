@@ -7,7 +7,7 @@ import unittest
 
 import numpy as np
 
-from rhodium import mlkem, reference as ref
+from basis import mlkem, reference as ref
 
 
 class Host(unittest.TestCase):

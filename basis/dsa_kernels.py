@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The ρ kernels of ML-DSA: generated per shape, compiled by rhoc, called by
-the host, as rhodium/kernels.py does for ML-KEM (whose loader they share).
+the host, as basis/kernels.py does for ML-KEM (whose loader they share).
 
 Every kernel is kernels/mldsa.rho (the functions) followed by a block of
 declarations and calls written here; its name starts with `dsa_`. The

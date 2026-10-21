@@ -17,8 +17,8 @@ import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from rhodium import kernels  # noqa: E402
-from rhodium.mlkem import MLKEM  # noqa: E402
+from basis import kernels  # noqa: E402
+from basis.mlkem import MLKEM  # noqa: E402
 
 Q = 3329
 

@@ -2,7 +2,7 @@
 //! The compiled ρ kernels, called through their C ABI.
 //!
 //! The kernels build.rs compiled are linked into the crate, each under
-//! symbols of its own (`rhodium_NAME_exec_spaces`, ...); `Kernels::load`
+//! symbols of its own (`basis_NAME_exec_spaces`, ...); `Kernels::load`
 //! takes others from shared libraries instead. A kernel exports
 //! `rho_kernel_exec_spaces` (or so prefixed), which
 //! takes one pointer per space in the order `rho_kernel_metadata` lists

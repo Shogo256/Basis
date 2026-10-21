@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use rhodium::{MlKem, ParameterSet};
+use basis::{MlKem, ParameterSet};
 
 const CASES: usize = 8;
 
@@ -60,7 +60,7 @@ fn keys_ciphertexts_and_rejection_agree_with_openssl() {
         eprintln!("no openssl with ML-KEM: skipped");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("rhodium-openssl-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("basis-openssl-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = |n: &str| dir.join(n).to_string_lossy().to_string();
     let (key, public, ct, ss) = (path("k.pem"), path("pub.pem"), path("ct.bin"), path("ss.bin"));

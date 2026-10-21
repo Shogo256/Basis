@@ -1,8 +1,8 @@
-import Rhodium.Red46
+import Basis.Red46
 
 /-!
 ML-DSA's kernels that work cell by cell, as kernels/mldsa.rho and
-rhodium/dsa_kernels.py write them, against FIPS 204, for every input in
+basis/dsa_kernels.py write them, against FIPS 204, for every input in
 range: the products and sums, Power2Round (Algorithm 35), Decompose,
 HighBits and LowBits (Algorithms 36-38) for both γ2, MakeHint as Sign calls
 it (Algorithm 39), UseHint (Algorithm 40) and the centred value a norm
@@ -10,7 +10,7 @@ takes. Values that can be negative (r0, the low bits) are integers; the
 kernels hold them in binary64, exactly, being under 2^53.
 -/
 
-namespace Rhodium.Dsa
+namespace Basis.Dsa
 
 /-- FIPS 204's r mod± α: the representative in (-α/2, α/2] (for odd α,
 [-(α-1)/2, (α-1)/2]). -/
@@ -243,4 +243,4 @@ theorem centred_eq (x : Nat) (hx : x < q) : centred x = (modpm x q).natAbs := by
   simp only
   split <;> split <;> omega
 
-end Rhodium.Dsa
+end Basis.Dsa

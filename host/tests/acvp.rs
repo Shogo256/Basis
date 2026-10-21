@@ -3,7 +3,7 @@
 //! (../vectors/acvp), every test case of every parameter set, byte for
 //! byte, as tests/test_kat.py holds the Python host to them.
 
-use rhodium::{decapsulation_key_check, encapsulation_key_check, MlKem, ParameterSet};
+use basis::{decapsulation_key_check, encapsulation_key_check, MlKem, ParameterSet};
 
 fn groups(name: &str) -> Vec<serde_json::Value> {
     let path = format!("{}/../vectors/acvp/{name}.json", env!("CARGO_MANIFEST_DIR"));

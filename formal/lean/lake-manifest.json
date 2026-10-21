@@ -1,6 +1,6 @@
 {"version": "1.2.0",
  "packagesDir": ".lake/packages",
  "packages": [],
- "name": "rhodium",
+ "name": "basis",
  "lakeDir": ".lake",
  "fixedToolchain": false}

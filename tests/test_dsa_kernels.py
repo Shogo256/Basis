@@ -7,8 +7,8 @@ import unittest
 
 import numpy as np
 
-from rhodium import dsa_kernels as dk
-from rhodium import dsa_reference as ref
+from basis import dsa_kernels as dk
+from basis import dsa_reference as ref
 
 Q = ref.Q
 RNG = np.random.default_rng(204)

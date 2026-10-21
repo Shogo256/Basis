@@ -4,7 +4,7 @@ on every call the ACVP vectors made (see trace.py), against what the
 compiled kernel returned — bit for bit. The compiled kernel is held to the
 interpreter by check/ (threeway), so this holds JAX to the interpreter too.
 
-    python3 -m rhodium.jaxcheck [TRACE_DIR] [OUT_DIR]
+    python3 -m basis.jaxcheck [TRACE_DIR] [OUT_DIR]
 """
 
 import importlib.util

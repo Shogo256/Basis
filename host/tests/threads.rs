@@ -4,7 +4,7 @@
 //! set over and over. The kernels are reentrant, so no call waits on
 //! another, and their frames fit a default stack.
 
-use rhodium::{DsaParameterSet, Kernels, MlDsa, MlKem, ParameterSet};
+use basis::{DsaParameterSet, Kernels, MlDsa, MlKem, ParameterSet};
 
 fn hex(v: &serde_json::Value) -> Vec<u8> {
     let s = v.as_str().unwrap();

@@ -7,7 +7,7 @@
 
 use std::process::{Command, Output};
 
-use rhodium::{DsaParameterSet, MlDsa};
+use basis::{DsaParameterSet, MlDsa};
 
 const CASES: usize = 4;
 
@@ -62,7 +62,7 @@ fn keys_signatures_and_verification_agree_with_openssl() {
         eprintln!("no openssl with ML-DSA: skipped");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("rhodium-mldsa-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("basis-mldsa-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = |n: &str| dir.join(n).to_string_lossy().to_string();
     let (key, public, msg, sig) = (path("k.pem"), path("pub.pem"), path("m.bin"), path("s.bin"));

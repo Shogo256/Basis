@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Write Rhodium/Gen/Mldsa.lean and Rhodium/Gen/Mlkem.lean from the kernels'
+"""Write Basis/Gen/Mldsa.lean and Basis/Gen/Mlkem.lean from the kernels'
 .rho files with `rhoc --emit-lean`: the functions the proofs are about, as
 the compiler reads them, not as a person transcribed them; and
-Rhodium/Gen/MldsaKernels.lean and MlkemKernels.lean, every kernel whose
-program works cell by cell (rhodium/kernels.py and dsa_kernels.py write the
+Basis/Gen/MldsaKernels.lean and MlkemKernels.lean, every kernel whose
+program works cell by cell (basis/kernels.py and dsa_kernels.py write the
 programs), each as `kernel` in a namespace of its own name below its
 functions'. `--check` writes them afresh to a temporary directory and fails
 if they differ from the files here (tests/test_formal.py runs it).
@@ -19,8 +19,8 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
-from rhodium import dsa_kernels, kernels  # noqa: E402
-from rhodium.kernels import rhoc  # noqa: E402
+from basis import dsa_kernels, kernels  # noqa: E402
+from basis.kernels import rhoc  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 SOURCES = {"Mldsa": "mldsa.rho", "Mlkem": "mlkem.rho"}
@@ -38,7 +38,7 @@ def emit(source_path, out, namespace, *extra):
 def kernel_programs(module, generator, out_dir):
     """Every cellwise kernel of a family, in one file below its functions."""
     out = out_dir / f"{module}Kernels.lean"
-    parts = [f"import Rhodium.Gen.{module}\n",
+    parts = [f"import Basis.Gen.{module}\n",
              f"/-\nWritten by formal/lean/generate.py with `rhoc --emit-lean --lean-program-only`:\n"
              f"the kernels of {module} whose programs work cell by cell. Not to be edited.\n-/\n"]
     left_out = []
@@ -47,7 +47,7 @@ def kernel_programs(module, generator, out_dir):
             src = pathlib.Path(tmp) / f"{name}.rho"
             src.write_text(generator.source(name), encoding="utf-8")
             lean = pathlib.Path(tmp) / f"{name}.lean"
-            emit(src, lean, f"Rhodium.Gen.{module}.{name}", "--lean-program-only")
+            emit(src, lean, f"Basis.Gen.{module}.{name}", "--lean-program-only")
             text = lean.read_text(encoding="utf-8")
             if "def «kernel»" in text:
                 body = text[text.index("namespace "):]
@@ -62,7 +62,7 @@ def kernel_programs(module, generator, out_dir):
 def generate(out_dir):
     for module, source in SOURCES.items():
         out = out_dir / f"{module}.lean"
-        emit(ROOT / "kernels" / source, out, f"Rhodium.Gen.{module}")
+        emit(ROOT / "kernels" / source, out, f"Basis.Gen.{module}")
         yield module, out
     for module, generator in PROGRAMS.items():
         yield f"{module}Kernels", kernel_programs(module, generator, out_dir)
@@ -72,12 +72,12 @@ def main():
     if "--check" in sys.argv[1:]:
         with tempfile.TemporaryDirectory() as tmp:
             stale = [m for m, out in generate(pathlib.Path(tmp))
-                     if out.read_bytes() != (HERE / "Rhodium" / "Gen" / f"{m}.lean").read_bytes()]
+                     if out.read_bytes() != (HERE / "Basis" / "Gen" / f"{m}.lean").read_bytes()]
         if stale:
             sys.exit(f"stale: {', '.join(stale)}; run python3 formal/lean/generate.py")
-        print("Rhodium/Gen is what rhoc writes from kernels/")
+        print("Basis/Gen is what rhoc writes from kernels/")
         return
-    for module, out in generate(HERE / "Rhodium" / "Gen"):
+    for module, out in generate(HERE / "Basis" / "Gen"):
         print(f"wrote {out.relative_to(ROOT)}")
 
 

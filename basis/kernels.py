@@ -24,7 +24,7 @@ from .tables import ROWS
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFINITIONS = ROOT / "kernels" / "mlkem.rho"
-BUILD = pathlib.Path(os.environ.get("RHODIUM_BUILD", ROOT / "build"))
+BUILD = pathlib.Path(os.environ.get("BASIS_BUILD", ROOT / "build"))
 
 # The flags every kernel is compiled with. One thread: a sweep is at most
 # 4 x 4 x 256 cells, far under the grain at which splitting pays.

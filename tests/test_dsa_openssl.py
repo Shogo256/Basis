@@ -11,8 +11,8 @@ import subprocess
 import tempfile
 import unittest
 
-from rhodium import dsa_reference as ref
-from rhodium.mldsa import MLDSA
+from basis import dsa_reference as ref
+from basis.mldsa import MLDSA
 from tests.test_openssl import _sections
 
 OPENSSL = shutil.which("openssl")

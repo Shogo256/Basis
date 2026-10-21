@@ -7,8 +7,8 @@ import unittest
 import numpy as np
 from hypothesis import HealthCheck, given, settings, strategies as st
 
-from rhodium import reference as ref
-from rhodium.kernels import kernel
+from basis import reference as ref
+from basis.kernels import kernel
 
 Q = ref.Q
 coeff = st.integers(min_value=0, max_value=Q - 1)
@@ -110,7 +110,7 @@ class Red24EveryInput(unittest.TestCase):
     on every X < 2^24 and each cell compared with X mod q."""
 
     def test_the_compiled_kernel_on_every_input(self):
-        from rhodium import kernels as base
+        from basis import kernels as base
         text = base.DEFINITIONS.read_text(encoding="utf-8") + "{\n    X:◯ □ 4096 4096\n    (red24 X) → =\n}\n"
         k = base.Kernel("red24_every_input", text=text, extra=("--f32",))
         self.assertEqual(k.dtype, np.float32)

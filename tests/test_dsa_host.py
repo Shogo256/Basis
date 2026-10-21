@@ -4,7 +4,7 @@ vectors for FIPS 204, every case of every parameter set, byte for byte."""
 
 import unittest
 
-from rhodium.mldsa import MLDSA
+from basis.mldsa import MLDSA
 from tests.acvp import groups, h
 from tests.test_dsa_reference import message_of
 
@@ -49,13 +49,13 @@ class ACVP(unittest.TestCase):
         for params in ("ML-DSA-44", "ML-DSA-65", "ML-DSA-87"):
             dsa = MLDSA(params, self.core)
             pk, sk = dsa.keygen()
-            sig = dsa.sign(sk, b"Rhodium", b"ctx")
-            self.assertTrue(dsa.verify(pk, b"Rhodium", sig, b"ctx"))
-            self.assertFalse(dsa.verify(pk, b"Rhodium!", sig, b"ctx"))
-            self.assertFalse(dsa.verify(pk, b"Rhodium", sig, b"ctz"))
-            sig = dsa.sign(sk, b"Rhodium", b"", "SHA2-256")
-            self.assertTrue(dsa.verify(pk, b"Rhodium", sig, b"", "SHA2-256"))
-            self.assertFalse(dsa.verify(pk, b"Rhodium", sig))
+            sig = dsa.sign(sk, b"Basis", b"ctx")
+            self.assertTrue(dsa.verify(pk, b"Basis", sig, b"ctx"))
+            self.assertFalse(dsa.verify(pk, b"Basis!", sig, b"ctx"))
+            self.assertFalse(dsa.verify(pk, b"Basis", sig, b"ctz"))
+            sig = dsa.sign(sk, b"Basis", b"", "SHA2-256")
+            self.assertTrue(dsa.verify(pk, b"Basis", sig, b"", "SHA2-256"))
+            self.assertFalse(dsa.verify(pk, b"Basis", sig))
 
 
 class ACVPOnTheReference(ACVP):

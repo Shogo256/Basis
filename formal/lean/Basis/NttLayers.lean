@@ -1,4 +1,4 @@
-import Rhodium.Red46
+import Basis.Red46
 
 /-!
 The structure of ML-DSA's NTT: the kernels' table-driven layer and the
@@ -8,7 +8,7 @@ minute and 7 GB). Its own module, so that what builds on it does not
 decide it again. `Ntt.lean` carries it to values.
 -/
 
-namespace Rhodium.Dsa
+namespace Basis.Dsa
 
 /-! ### The kernels' tables (`build_tables`) -/
 
@@ -128,4 +128,4 @@ def isLayer (o : Ops α) (l : Nat) (w : List α) : List α :=
 theorem ilayers_symbolic : ∀ l < 8, ikLayer symb l vars = isLayer symb l vars := by
   decide +kernel
 
-end Rhodium.Dsa
+end Basis.Dsa

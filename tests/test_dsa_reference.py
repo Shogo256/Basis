@@ -4,7 +4,7 @@ oracle the ML-DSA kernels are held to must itself be the standard."""
 
 import unittest
 
-from rhodium import dsa_reference as ref
+from basis import dsa_reference as ref
 from tests.acvp import groups, h
 
 

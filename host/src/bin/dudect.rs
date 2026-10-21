@@ -35,7 +35,7 @@ use std::hint::black_box;
 
 use std::arch::x86_64::{__rdtscp, _mm_lfence};
 
-use rhodium::{MlKem, ParameterSet};
+use basis::{MlKem, ParameterSet};
 
 const BATCH: usize = 64;
 

@@ -1,5 +1,5 @@
-import Rhodium.Intt
-import Rhodium.KemArith
+import Basis.Intt
+import Basis.KemArith
 
 /-!
 ML-KEM's NTT and inverse NTT as the kernels compute them are FIPS 203's
@@ -13,9 +13,9 @@ and `ikLayer_eq_isLayer` carry over, and what is ML-KEM's own is the
 arithmetic (`KemArith.lean`) and the ζ: 17^BitRev7(i) mod 3329.
 -/
 
-namespace Rhodium.Kem
+namespace Basis.Kem
 
-open Rhodium.Dsa (Ops kLayer sLayer ikLayer isLayer blocks iblocks upper partner zidx izidx
+open Basis.Dsa (Ops kLayer sLayer ikLayer isLayer blocks iblocks upper partner zidx izidx
   kLayer_eq_sLayer ikLayer_eq_isLayer length_sLayer length_isLayer blocks_eq sLayer_eq
   iblocks_eq isLayer_eq toNat_emod_lt)
 
@@ -198,4 +198,4 @@ theorem rhoIntt_eq_alg10 (w : List Nat) (hl : w.length = 256) (hw : Reduced w) :
   intro x hx
   exact red24_mod _ (scale_lt x (hr x hx))
 
-end Rhodium.Kem
+end Basis.Kem

@@ -1,6 +1,6 @@
-import Rhodium.Gen.Mldsa
-import Rhodium.Intt
-import Rhodium.DsaPoint
+import Basis.Gen.Mldsa
+import Basis.Intt
+import Basis.DsaPoint
 
 /-!
 `Gen/Mldsa.lean` is what `rhoc --emit-lean` writes from kernels/mldsa.rho:
@@ -10,7 +10,7 @@ proofs above were made on; so the theorems hold of the source itself, and
 a transcription by hand is no longer what they rest on.
 -/
 
-namespace Rhodium.Dsa
+namespace Basis.Dsa
 
 theorem gen_red_sub (x : Nat) : Gen.Mldsa.«red_sub» (x : Int) = (redSub x : Int) := by
   unfold Gen.Mldsa.«red_sub» redSub q
@@ -217,4 +217,4 @@ theorem srcIntt_eq_alg42 (w : List Nat) (hl : w.length = 256) (hw : Reduced w) :
   rw [show (x : Int) * 8347681 = ((x * 8347681 : Nat) : Int) from (Int.natCast_mul x 8347681).symm,
     gen_red46, Int.toNat_natCast]
 
-end Rhodium.Dsa
+end Basis.Dsa

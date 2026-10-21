@@ -2,7 +2,7 @@
 //! ML-DSA on the Rust host against NIST's ACVP vectors for FIPS 204, every
 //! case, byte for byte, as tests/test_dsa_host.py holds the Python host.
 
-use rhodium::{DsaParameterSet, MlDsa, PreHash};
+use basis::{DsaParameterSet, MlDsa, PreHash};
 
 fn groups(name: &str) -> Vec<serde_json::Value> {
     let path = format!("{}/../vectors/acvp/{name}.json", env!("CARGO_MANIFEST_DIR"));
@@ -117,23 +117,23 @@ fn a_round_trip_on_fresh_randomness() {
         let d = MlDsa::new(p).unwrap();
         let (pk, sk) = d.keygen().unwrap();
         assert_eq!((pk.len(), sk.len()), (p.public_key_len(), p.secret_key_len()));
-        let sig = d.sign(&sk, b"Rhodium", b"ctx").unwrap();
+        let sig = d.sign(&sk, b"Basis", b"ctx").unwrap();
         assert_eq!(sig.len(), p.signature_len());
-        assert!(d.verify(&pk, b"Rhodium", &sig, b"ctx"));
-        assert!(!d.verify(&pk, b"Rhodium!", &sig, b"ctx"));
-        assert!(!d.verify(&pk, b"Rhodium", &sig, b"ctz"));
+        assert!(d.verify(&pk, b"Basis", &sig, b"ctx"));
+        assert!(!d.verify(&pk, b"Basis!", &sig, b"ctx"));
+        assert!(!d.verify(&pk, b"Basis", &sig, b"ctz"));
         let mut bad = sig.clone();
         bad[0] ^= 1;
-        assert!(!d.verify(&pk, b"Rhodium", &bad, b"ctx"));
+        assert!(!d.verify(&pk, b"Basis", &bad, b"ctx"));
         for ph in PreHash::ALL {
-            let sig = d.sign_prehashed(&sk, b"Rhodium", b"", ph, false).unwrap();
-            assert!(d.verify_prehashed(&pk, b"Rhodium", &sig, b"", ph), "{ph:?}");
-            assert!(!d.verify(&pk, b"Rhodium", &sig, b""), "{ph:?}");
+            let sig = d.sign_prehashed(&sk, b"Basis", b"", ph, false).unwrap();
+            assert!(d.verify_prehashed(&pk, b"Basis", &sig, b"", ph), "{ph:?}");
+            assert!(!d.verify(&pk, b"Basis", &sig, b""), "{ph:?}");
         }
         assert!(d.sign(&sk, b"m", &[0u8; 256]).is_err());
         assert!(d.sign(&sk[1..], b"m", b"").is_err());
         d.zeroize();
-        assert!(d.verify(&pk, b"Rhodium", &d.sign_deterministic(&sk, b"Rhodium", b"").unwrap(), b""));
+        assert!(d.verify(&pk, b"Basis", &d.sign_deterministic(&sk, b"Basis", b"").unwrap(), b""));
     }
 }
 

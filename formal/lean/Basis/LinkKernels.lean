@@ -1,18 +1,18 @@
-import Rhodium.Gen.MldsaKernels
-import Rhodium.Gen.MlkemKernels
-import Rhodium.LinkDsa
-import Rhodium.LinkKem
+import Basis.Gen.MldsaKernels
+import Basis.Gen.MlkemKernels
+import Basis.LinkDsa
+import Basis.LinkKem
 
 /-!
 Every kernel whose program works cell by cell, as `rhoc --emit-lean` writes
-it from the source `rhodium/kernels.py` and `dsa_kernels.py` generate
+it from the source `basis/kernels.py` and `dsa_kernels.py` generate
 (`Gen/MldsaKernels.lean`, `Gen/MlkemKernels.lean`), computes its standard's
 value at every cell, for every input in range. Written by a few lines of
 Python from the list of kernels, one theorem each; the proofs go through
 the links of `LinkDsa.lean` and `LinkKem.lean`.
 -/
 
-namespace Rhodium.Dsa
+namespace Basis.Dsa
 
 theorem kernel_dsa_add_r4 (a b : Nat) (ha : a < q) (hb : b < q) : Gen.Mldsa.dsa_add_r4.«kernel» a b = (((a + b) % q : Nat) : Int) := by
   show Gen.Mldsa.«red_sub» ((a : Int) + b) = _
@@ -141,9 +141,9 @@ theorem kernel_dsa_usehint32_r8 (h r : Nat) (hh : h ≤ 1) (hr : r < q) : Gen.Ml
 theorem kernel_dsa_usehint88_r4 (h r : Nat) (hh : h ≤ 1) (hr : r < q) : Gen.Mldsa.dsa_usehint88_r4.«kernel» h r = useHint 190464 44 h r :=
   (source_usehint h r hh hr).1
 
-end Rhodium.Dsa
+end Basis.Dsa
 
-namespace Rhodium.Kem
+namespace Basis.Kem
 
 theorem kernel_add_k1 (a b : Nat) (ha : a < q) (hb : b < q) : Gen.Mlkem.add_k1.«kernel» a b = (((a + b) % q : Nat) : Int) := by
   show Gen.Mlkem.«red_sub» ((a : Int) + b) = _
@@ -249,4 +249,4 @@ theorem kernel_sub_k1 (a b : Nat) (ha : a < q) (hb : b < q) : Gen.Mlkem.sub_k1.�
   show Gen.Mlkem.«red_sub» ((a : Int) - b + 3329) = _
   rw [show (a : Int) - b + 3329 = ((a + q - b : Nat) : Int) by unfold q at *; omega, gen_red_sub, sub_eq a b ha hb]
 
-end Rhodium.Kem
+end Basis.Kem

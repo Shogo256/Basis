@@ -4,7 +4,7 @@
 #   scripts/layer3.sh [--no-circuit]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-python3 -m rhodium.trace build/trace
+python3 -m basis.trace build/trace
 (cd check && cargo build --release --offline --quiet)
 status=0
 for json in build/trace/*.json; do
@@ -16,5 +16,5 @@ for json in build/trace/*.json; do
         check/target/release/threeway build/trace "$kernel" --circuit "build/circuit-fused/$kernel" --fuse || status=1
     fi
 done
-python3 -m rhodium.jaxcheck build/trace build/jax || status=1
+python3 -m basis.jaxcheck build/trace build/jax || status=1
 exit $status

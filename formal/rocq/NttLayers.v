@@ -5,7 +5,7 @@
    The kernels do not run Algorithm 41's loops. Each layer is one sweep over
    the 256 cells (kernels/mldsa.rho, `layer` and `ilayer`), and a cell finds
    its partner, its half and its ζ in three public rows, PARTNER, UPPER and
-   ZETA (or IZETA), built per layer by rhodium/dsa_kernels.py's
+   ZETA (or IZETA), built per layer by basis/dsa_kernels.py's
    `build_tables` (and host/src/tables.rs, tested equal to it). This file
    transcribes those formulas and the two algorithms' loops, describes each
    output cell by which inputs and which ζ it takes, and proves the two

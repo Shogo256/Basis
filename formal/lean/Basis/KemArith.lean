@@ -6,7 +6,7 @@ mod q, given red24's meaning (below). Every whole-number value is under
 quotient.
 -/
 
-namespace Rhodium.Kem
+namespace Basis.Kem
 
 def q : Nat := 3329
 
@@ -115,4 +115,4 @@ theorem ibutterfly_upper (f fp z : Nat) (hf : f < q) (hfp : fp < q) (hz : z < q)
 theorem scale_lt (x : Nat) (hx : x < q) : x * 3303 < 2 ^ 24 := by
   unfold q at hx; omega
 
-end Rhodium.Kem
+end Basis.Kem

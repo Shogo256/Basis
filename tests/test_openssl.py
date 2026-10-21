@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import unittest
 
-from rhodium.mlkem import MLKEM
+from basis.mlkem import MLKEM
 
 OPENSSL = shutil.which("openssl")
 CASES = 8

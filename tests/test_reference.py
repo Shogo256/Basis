@@ -4,7 +4,7 @@ before anything is held to it."""
 
 import unittest
 
-from rhodium import reference as ref
+from basis import reference as ref
 from tests.acvp import groups, h
 
 

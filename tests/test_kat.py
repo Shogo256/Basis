@@ -4,8 +4,8 @@ vectors for FIPS 203, every test case of every parameter set, byte for byte."""
 
 import unittest
 
-from rhodium import mlkem, reference as ref
-from rhodium.mlkem import MLKEM
+from basis import mlkem, reference as ref
+from basis.mlkem import MLKEM
 from tests.acvp import groups, h
 
 

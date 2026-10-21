@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 
-use rhodium::{DsaParameterSet, MlDsa, MlKem, ParameterSet};
+use basis::{DsaParameterSet, MlDsa, MlKem, ParameterSet};
 
 fn timed(rounds: usize, per: usize, mut f: impl FnMut()) -> (f64, f64) {
     for _ in 0..per {
@@ -48,14 +48,14 @@ fn main() {
     for p in DsaParameterSet::ALL {
         let dsa = MlDsa::new(p).unwrap();
         let (pk, sk) = dsa.keygen().unwrap();
-        let sig = dsa.sign(&sk, b"Rhodium", b"").unwrap();
+        let sig = dsa.sign(&sk, b"Basis", b"").unwrap();
         let mut n = 0u64;
         let k = timed(rounds, per_dsa, || drop(dsa.keygen().unwrap()));
         let s = timed(rounds, per_dsa, || {
             n += 1;
             drop(dsa.sign(&sk, &n.to_le_bytes(), b"").unwrap())
         });
-        let v = timed(rounds, per_dsa, || assert!(dsa.verify(&pk, b"Rhodium", &sig, b"")));
+        let v = timed(rounds, per_dsa, || assert!(dsa.verify(&pk, b"Basis", &sig, b"")));
         let us = |(b, m): (f64, f64)| format!("{:.1} / {:.1} us", b * 1e6, m * 1e6);
         println!("{:<12} KeyGen {:<18} Sign {:<20} Verify {}", p.name(), us(k), us(s), us(v));
     }

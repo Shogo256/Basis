@@ -3,7 +3,7 @@ Written by `rhoc --emit-lean` from mldsa.rho: its functions over the
 integers. Not to be edited; written again from the source.
 -/
 
-namespace Rhodium.Gen.Mldsa
+namespace Basis.Gen.Mldsa
 
 def «red_sub» («X» : Int) : Int :=
   («X» - ((8380417 : Int) * (if «X» ≥ (8380417 : Int) then (1 : Int) else 0)))
@@ -95,4 +95,4 @@ def «usehint_32» («H» : Int) («R» : Int) : Int :=
 def «centred» («X» : Int) : Int :=
   (((«X» - ((8380417 : Int) * (if «X» > (4190208 : Int) then (1 : Int) else 0)))).natAbs : Int)
 
-end Rhodium.Gen.Mldsa
+end Basis.Gen.Mldsa

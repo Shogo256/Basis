@@ -1,4 +1,4 @@
-# Rhodium
+# Basis
 
 **The arithmetic of ML-KEM (FIPS 203) and ML-DSA (FIPS 204), written in ρ.**
 One source per kernel becomes a native kernel (`.so`, C ABI), a JAX module
@@ -14,7 +14,7 @@ host the specification leaves open (§6), in Rust.
 The host in Rust (`host/`), constant time and safe to call from any thread:
 
 ```rust
-use rhodium::{MlKem, ParameterSet};
+use basis::{MlKem, ParameterSet};
 
 let kem = MlKem::new(ParameterSet::MlKem768)?;   // or MlKem512, MlKem1024
 let (ek, dk) = kem.keygen()?;
@@ -22,7 +22,7 @@ let (key, ct) = kem.encaps(&ek)?;
 assert_eq!(*kem.decaps(&dk, &ct)?, *key);
 kem.zeroize();                                    // overwrite what the kernels left on the stack
 
-use rhodium::{DsaParameterSet, MlDsa};
+use basis::{DsaParameterSet, MlDsa};
 
 let dsa = MlDsa::new(DsaParameterSet::MlDsa65)?;  // or MlDsa44, MlDsa87
 let (pk, sk) = dsa.keygen()?;
@@ -33,7 +33,7 @@ assert!(dsa.verify(&pk, b"message", &sig, b"context"));
 The host in Python, on which the five layers of checks were run:
 
 ```python
-from rhodium.mlkem import MLKEM
+from basis.mlkem import MLKEM
 
 kem = MLKEM("ML-KEM-768")          # or ML-KEM-512, ML-KEM-1024
 ek, dk = kem.keygen()
@@ -41,7 +41,7 @@ key, ct = kem.encaps(ek)
 assert kem.decaps(dk, ct) == key
 kem.zeroize()                      # overwrite what the kernels left in memory
 
-from rhodium.mldsa import MLDSA
+from basis.mldsa import MLDSA
 
 dsa = MLDSA("ML-DSA-65")           # or ML-DSA-44, ML-DSA-87
 pk, sk = dsa.keygen()
@@ -54,16 +54,16 @@ assert dsa.verify(pk, b"message", sig, b"context")
 | Path | What |
 |---|---|
 | `kernels/mlkem.rho` | The functions: the reductions `red_sub`, `red24`; the forward layer `combine`, `butterfly`, `layer`; the inverse `isum`, `ipick`, `ibutterfly`, `ilayer`; the base-case product `bsum`, `bmul` |
-| `rhodium/kernels.py` | Each kernel as those functions plus declarations and calls, per shape; compiled by `rhoc`, called through `rho_kernel_exec_spaces` |
-| `rhodium/tables.py` | The public tables: for each NTT layer its row of ζ (in forward and in inverse order), of partners and of halves; the pair, parity and γ tables |
+| `basis/kernels.py` | Each kernel as those functions plus declarations and calls, per shape; compiled by `rhoc`, called through `rho_kernel_exec_spaces` |
+| `basis/tables.py` | The public tables: for each NTT layer its row of ζ (in forward and in inverse order), of partners and of halves; the pair, parity and γ tables |
 | `kernels/mldsa.rho` | ML-DSA's functions: the reductions `red_sub`, `fold23`, `red46`, `red27`; the NTT's `combine`, `butterfly`, `layer` and inverse `isum`, `ipick`, `ibutterfly`, `ilayer`; `p2r_high`, `p2r_low`; the high and low bits for each γ2; both hints; `centred` |
-| `rhodium/dsa_kernels.py` | ML-DSA's 59 kernels and its tables, as `kernels.py` and `tables.py` are for ML-KEM |
+| `basis/dsa_kernels.py` | ML-DSA's 59 kernels and its tables, as `kernels.py` and `tables.py` are for ML-KEM |
 | `host/` | The product host, in Rust, for both: the same algorithms on the same kernels, which `build.rs` compiles with the constant-time rules enforced and links into the crate as static libraries; tests against ACVP, OpenSSL and the Python hosts' programs and tables, threads at once; `bench` and `dudect` |
-| `rhodium/mlkem.py` | The verification host, in Python: K-PKE and ML-KEM (Algorithms 13–21), the input checks of 7.2 and 7.3, on a ρ core or on the reference |
-| `rhodium/mldsa.py` | The verification host for ML-DSA: Algorithms 1–8 of FIPS 204 with pre-hashing, on a ρ core or on the reference |
-| `rhodium/reference.py`, `rhodium/dsa_reference.py` | FIPS 203 and FIPS 204 transcribed line by line in Python integers: the oracles, sharing nothing with the kernels |
+| `basis/mlkem.py` | The verification host, in Python: K-PKE and ML-KEM (Algorithms 13–21), the input checks of 7.2 and 7.3, on a ρ core or on the reference |
+| `basis/mldsa.py` | The verification host for ML-DSA: Algorithms 1–8 of FIPS 204 with pre-hashing, on a ρ core or on the reference |
+| `basis/reference.py`, `basis/dsa_reference.py` | FIPS 203 and FIPS 204 transcribed line by line in Python integers: the oracles, sharing nothing with the kernels |
 | `tests/` | Layers 1 and 2: every kernel against the reference, the NTT's algebra, NIST's ACVP vectors, OpenSSL |
-| `rhodium/trace.py`, `rhodium/jaxcheck.py`, `check/` | Layer 3: the kernel, the interpreter, fixed point, the circuit (as written and fused) and JAX on every recorded ACVP call |
+| `basis/trace.py`, `basis/jaxcheck.py`, `check/` | Layer 3: the kernel, the interpreter, fixed point, the circuit (as written and fused) and JAX on every recorded ACVP call |
 | `formal/prove.py`, `check/src/bin/exhaust.rs` | Layer 4: the arithmetic's circuits proved by sby and bitwuzla (`--dsa`: ML-DSA's, 64 bits wide); `red24` over all 2^24 inputs |
 | `ct/` | Layer 5: the constant-time lint and code audit, and a dudect-style timing test; `host_audit.py`, the Rust host's division audit |
 | `check/src/bin/synth.rs` | Area and clock of a kernel's circuit on an ECP5 (Yosys, nextpnr) |
@@ -102,7 +102,7 @@ scripts/layer3.sh --no-circuit
 (cd formal/lean && lake build) && rocq compile formal/rocq/NttLayers.v
 ```
 
-Circuits and side channels are designed outside Rhodium (see Scope, below);
+Circuits and side channels are designed outside Basis (see Scope, below);
 their checks are kept and still run, but are no longer part of these:
 `scripts/layer3.sh` without `--no-circuit`, `python3 formal/prove.py`
 (`--dsa`), `python3 ct/audit.py`, `ct/dudect.py`, `ct/host_audit.py`. The
@@ -115,11 +115,11 @@ cd host && cargo test --release && target/release/bench && target/release/dudect
 
 ## Scope
 
-Rhodium is the arithmetic of the two standards for the CPU, as a Rust
+Basis is the arithmetic of the two standards for the CPU, as a Rust
 crate. Hardware (the SystemVerilog circuits ρ also writes, their proofs and
 their synthesis) and side-channel protection (timing tests, the
 constant-time audits) are being designed as a separate system, and are not
-part of Rhodium's checks from 2026-10-21; the kernels are still compiled
+part of Basis's checks from 2026-10-21; the kernels are still compiled
 with `rhoc --constant-time`, which costs nothing. The circuits' and timing
 tests' results below are a record of what they showed when they were run,
 and some predate the latest reductions (said where).
@@ -220,7 +220,7 @@ whose divider has an early exit (§12, risk 3).
 values in [1, q) lie on the stack below the caller (13 spaces of 768
 coefficients); after zeroize, 1, which was there before the call too.
 
-**The Rust host** (`host/`). The same algorithms as `rhodium/mlkem.py`, on
+**The Rust host** (`host/`). The same algorithms as `basis/mlkem.py`, on
 the same kernels: `build.rs` writes each kernel's program as `kernels.py`
 does (a test holds all 33 to `kernels.py`'s text, and the 31 table rows to
 `tables.py`'s bits) and compiles it with `rhoc --constant-time`, so a kernel
@@ -440,7 +440,7 @@ secrets (s1 and t0 through both NTTs and the pointwise product, the mask y
 through the matrix product, w through HighBits, the low bits' norm and the
 hint, z's norm, Power2Round, a sum), a million calls each: |t| at most 2.47,
 A/A at most 2.15 (with three folds in `red46`; with `barrett39`, before
-side channels left Rhodium's checks, the four transform and product
+side channels left Basis's checks, the four transform and product
 kernels gave |t| at most 2.97, A/A 2.11). `ct/host_audit.py` finds no
 division on the Rust host's secret path (1,202 functions with rustc 1.96,
 1,225 with 1.98, ML-DSA's with ML-KEM's). What takes a variable
@@ -511,7 +511,7 @@ alone (Lean 4.30, no Mathlib; Rocq 9.1, no standard library). The theorems:
 **Of the sources themselves.** The functions the theorems are about are
 not transcribed by hand: `rhoc --emit-lean` writes `kernels/mldsa.rho` and
 `kernels/mlkem.rho` as Lean definitions over the integers
-(`formal/lean/Rhodium/Gen/`, by `formal/lean/generate.py`; `layer` and
+(`formal/lean/Basis/Gen/`, by `formal/lean/generate.py`; `layer` and
 `ilayer`, which gather, are left out, their structure being proved
 above), and `LinkDsa.lean` and `LinkKem.lean` prove each generated function
 equal to the one the proofs were made on, on the inputs the kernels give
@@ -520,7 +520,7 @@ it. The theorems are stated again of the generated definitions
 `Dsa.source_power2round`, `Dsa.source_makehint`, `Dsa.source_usehint`,
 `Dsa.source_centred`; ML-KEM's red24 is not generated, its reciprocal
 being no whole number, nor what calls it, so ML-KEM's transforms and
-base-case product are proved of their transcriptions). The kernels' programs, which `rhodium/kernels.py`
+base-case product are proved of their transcriptions). The kernels' programs, which `basis/kernels.py`
 and `dsa_kernels.py` wrap around those functions, are generated too
 (`--lean-program-only`; `Gen/MlkemKernels.lean`, `Gen/MldsaKernels.lean`):
 the 51 that work cell by cell, from compression to the hints and the
@@ -530,20 +530,20 @@ gather or a fold (the transforms, the base-case product, the sums over a
 polynomial, the norms) are left out and named. `tests/test_formal.py`
 fails when a source changes and the generated files are not written
 again (with
-`RHODIUM_LEAN=1` it builds the proofs too).
+`BASIS_LEAN=1` it builds the proofs too).
 
 No proof uses `sorry`; each rests on Lean's own axioms (`propext`,
 `Quot.sound`, and for some of the integer case splits `Classical.choice`;
 `#print axioms`). How:
 
-- `formal/lean/Rhodium/Red46.lean`: `fold23`, `red46`, `red27`, `red_sub`,
+- `formal/lean/Basis/Red46.lean`: `fold23`, `red46`, `red27`, `red_sub`,
   `combine`, `butterfly`, `isum`, `ipick` and `ibutterfly`, transcribed over
   the naturals and integers. `red46 X = X mod q` for every X < 2^46, which
   the solver did not finish in 30 minutes; each fold's bounds, and that no
   intermediate exceeds its input (so every value is an integer under 2^53,
   which binary64 holds exactly: the step from these numbers to the kernel's
   doubles); both butterflies' halves mod q.
-- `formal/lean/Rhodium/NttLayers.lean`: a layer of either kind (the kernels'
+- `formal/lean/Basis/NttLayers.lean`: a layer of either kind (the kernels'
   sweep, each cell finding its partner, half and ζ in the tables; FIPS 204's
   loops over blocks, updating the array in place) written once over any
   type of values, and run on symbols: all eight layers each way agree,

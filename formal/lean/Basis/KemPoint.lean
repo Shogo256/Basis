@@ -1,14 +1,14 @@
-import Rhodium.KemNtt
+import Basis.KemNtt
 
 /-!
 ML-KEM's kernels that work cell by cell, as kernels/mlkem.rho and
-rhodium/kernels.py write them, against FIPS 203, for every input in range:
+basis/kernels.py write them, against FIPS 203, for every input in range:
 the base-case product (Algorithms 11 and 12), the sums the matrix-vector
 and inner products take, compression and decompression (§4.2.1) for every
 d the parameter sets use, and the sum and difference.
 -/
 
-namespace Rhodium.Kem
+namespace Basis.Kem
 
 /-! ### The base-case product -/
 
@@ -180,4 +180,4 @@ theorem sub_eq (a b : Nat) (ha : a < q) (hb : b < q) :
     (redSub (a + q - b) : Int) = ((a : Int) - b) % q := by
   unfold redSub q at *; split <;> omega
 
-end Rhodium.Kem
+end Basis.Kem

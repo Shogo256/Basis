@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Compile the kernels the host calls, as rhodium/kernels.py does: each is
+//! Compile the kernels the host calls, as basis/kernels.py does: each is
 //! kernels/mlkem.rho followed by its block (src/catalogue.rs), compiled by
 //! rhoc with one thread. Two properties are enforced here rather than
 //! assumed: `--constant-time` (the tables named public) refuses a kernel
@@ -8,14 +8,14 @@
 //! stack only, where `rho_kernel_zeroize` reaches them.
 //!
 //! Each kernel becomes a static library whose symbols are prefixed
-//! `rhodium_NAME_` (rhoc's `--symbol-prefix`; every kernel would otherwise
+//! `basis_NAME_` (rhoc's `--symbol-prefix`; every kernel would otherwise
 //! export the same names), linked into the crate: what depends on it needs
 //! no file at run time. The table of them, `kernels.rs` in OUT_DIR, is
 //! included by src/kernels.rs. The shared libraries are kept beside them
 //! for `Kernels::load`.
 //!
 //! rhoc is $RHOC, else `rhoc` on the path, else the ρ checkout beside this
-//! one. RHODIUM_PORTABLE=1 builds the kernels for any x86-64 instead of
+//! one. BASIS_PORTABLE=1 builds the kernels for any x86-64 instead of
 //! this machine.
 
 #[path = "src/catalogue.rs"]
@@ -59,11 +59,11 @@ fn main() {
     println!("cargo:rerun-if-changed=src/catalogue.rs");
     println!("cargo:rerun-if-changed={}", rhoc.display());
     println!("cargo:rerun-if-env-changed=RHOC");
-    println!("cargo:rerun-if-env-changed=RHODIUM_PORTABLE");
+    println!("cargo:rerun-if-env-changed=BASIS_PORTABLE");
 
     let public = catalogue::table_names().join(",");
     let dsa_public = catalogue::dsa_table_names().join(",");
-    let portable = std::env::var_os("RHODIUM_PORTABLE").is_some_and(|v| v == "1");
+    let portable = std::env::var_os("BASIS_PORTABLE").is_some_and(|v| v == "1");
     // (name, source, the tables it may read as public). The host calls
     // every ML-KEM kernel but the base-case products alone, which matvec
     // and inner contain, and every ML-DSA kernel but LowBits alone, whose
@@ -88,11 +88,11 @@ fn main() {
                 let Some((name, text, public)) = queue.lock().unwrap().next() else { break };
                 let rho = out.join(format!("{name}.rho"));
                 let so = out.join(format!("{name}.so"));
-                let lib = out.join(format!("librhodium_{name}.a"));
+                let lib = out.join(format!("libbasis_{name}.a"));
                 std::fs::write(&rho, text).unwrap();
                 let mut cmd = Command::new(&rhoc);
                 cmd.arg(&rho).arg("-o").arg(&so).arg("--emit-static").arg(&lib);
-                cmd.args(["--symbol-prefix", &format!("rhodium_{name}")]);
+                cmd.args(["--symbol-prefix", &format!("basis_{name}")]);
                 cmd.args(["--threads", "1", "--constant-time", "--public", *public, "--explain"]);
                 // ML-KEM's kernels are single precision (kernels/mlkem.rho).
                 if !name.starts_with("dsa_") {
@@ -113,19 +113,19 @@ fn main() {
     });
     let failures = failures.into_inner().unwrap();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    println!("cargo:rustc-env=RHODIUM_KERNEL_DIR={}", out.display());
+    println!("cargo:rustc-env=BASIS_KERNEL_DIR={}", out.display());
     println!("cargo:rustc-link-search=native={}", out.display());
     let mut externs = String::new();
     let mut entries = String::new();
     for (name, _, _) in &work {
-        println!("cargo:rustc-link-lib=static=rhodium_{name}");
+        println!("cargo:rustc-link-lib=static=basis_{name}");
         externs.push_str(&format!(
-            "    fn rhodium_{name}_exec_spaces(spaces: *const *mut c_void);\n    \
-             fn rhodium_{name}_metadata() -> *const c_char;\n    fn rhodium_{name}_zeroize();\n"
+            "    fn basis_{name}_exec_spaces(spaces: *const *mut c_void);\n    \
+             fn basis_{name}_metadata() -> *const c_char;\n    fn basis_{name}_zeroize();\n"
         ));
         entries.push_str(&format!(
-            "    Linked {{ name: \"{name}\", exec: rhodium_{name}_exec_spaces, \
-             metadata: rhodium_{name}_metadata, zeroize: rhodium_{name}_zeroize }},\n"
+            "    Linked {{ name: \"{name}\", exec: basis_{name}_exec_spaces, \
+             metadata: basis_{name}_metadata, zeroize: basis_{name}_zeroize }},\n"
         ));
     }
     let table = format!(

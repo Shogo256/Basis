@@ -2,7 +2,7 @@
  * The arithmetic of ML-DSA (FIPS 204) over R_q = Z_8380417[X]/(X^256 + 1).
  *
  * Definitions only: every kernel is these functions plus a block of
- * declarations and calls, generated per shape by rhodium/dsa_kernels.py.
+ * declarations and calls, generated per shape by basis/dsa_kernels.py.
  *
  * In binary64, as ML-KEM's: the specification (§2) asked for a 64-bit
  * integer mode, since a product of two coefficients is under q^2 < 2^46 and

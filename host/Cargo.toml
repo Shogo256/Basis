@@ -1,5 +1,5 @@
 [package]
-name = "rhodium"
+name = "basis"
 version = "0.1.0"
 edition = "2021"
 description = "ML-KEM (FIPS 203) and ML-DSA (FIPS 204) with their arithmetic in ρ: the product host, in Rust"
@@ -7,7 +7,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 # The kernels are compiled by rhoc (build.rs) from ../kernels/mlkem.rho, as
-# rhodium/kernels.py compiles them, and linked in as static libraries;
+# basis/kernels.py compiles them, and linked in as static libraries;
 # libloading is for Kernels::load, which takes others from a directory.
 [dependencies]
 getrandom = "0.2"

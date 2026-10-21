@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Layer 3 of the spec (§9): one kernel, every call the ACVP vectors made to
-//! it (recorded by `python3 -m rhodium.trace`), and three comparisons, each
+//! it (recorded by `python3 -m basis.trace`), and three comparisons, each
 //! bit for bit over every cell:
 //!
 //! - the compiled kernel's output, as the host received it, against the

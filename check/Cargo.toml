@@ -1,5 +1,5 @@
 [package]
-name = "rhodium-check"
+name = "basis-check"
 version = "0.1.0"
 edition = "2021"
 description = "Layer 3 of the spec: the compiled kernel, the interpreter, the fixed-point interpreter and the circuit on the same recorded cells"

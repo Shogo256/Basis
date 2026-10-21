@@ -11,7 +11,7 @@ them fails the audit, except in the functions that build the public tables
 and load the kernels (with what they instantiate: rustc 1.98 keeps the
 sort that orders the table rows by name, and its division, out of line),
 which see no secret, and each linked kernel's
-runtime split of a sweep into parts (`rhodium_NAME_rt_run`: the cell count,
+runtime split of a sweep into parts (`basis_NAME_rt_run`: the cell count,
 a shape, over the thread count), which divides public sizes only.
 
     python3 ct/host_audit.py [BINARY]
@@ -23,12 +23,12 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-OURS = re.compile(r"rhodium|sha3|keccak|subtle|zeroize")
-PUBLIC = re.compile(r"rhodium::tables|rhodium::catalogue|rhodium::kernels::Kernels>::load|"
-                    r"rhodium::kernels::Kernels>::tables|"
-                    r"rhodium::kernels::Kernel>::load|rhodium::sample_ntt|rhodium::matrix|"
-                    r"rhodium::mldsa::expand_a|rhodium::mldsa::hint_unpack|"
-                    r"^rhodium_\w+_rt_run$")
+OURS = re.compile(r"basis|sha3|keccak|subtle|zeroize")
+PUBLIC = re.compile(r"basis::tables|basis::catalogue|basis::kernels::Kernels>::load|"
+                    r"basis::kernels::Kernels>::tables|"
+                    r"basis::kernels::Kernel>::load|basis::sample_ntt|basis::matrix|"
+                    r"basis::mldsa::expand_a|basis::mldsa::hint_unpack|"
+                    r"^basis_\w+_rt_run$")
 DIVISION = re.compile(r"\s(i?div[a-z]*|divs[sd])\s")
 
 

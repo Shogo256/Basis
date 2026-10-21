@@ -1,5 +1,5 @@
-import Rhodium.Gen.Mlkem
-import Rhodium.KemPoint
+import Basis.Gen.Mlkem
+import Basis.KemPoint
 
 /-!
 `Gen/Mlkem.lean` is what `rhoc --emit-lean` writes from kernels/mlkem.rho:
@@ -11,9 +11,9 @@ the transcriptions in `KemArith.lean` and `KemPoint.lean`, red24 by its
 meaning, checked on every input (see `KemArith.red24`).
 -/
 
-namespace Rhodium.Kem
+namespace Basis.Kem
 
-open Rhodium.Dsa (partner upper zidx izidx)
+open Basis.Dsa (partner upper zidx izidx)
 
 theorem gen_red_sub (x : Nat) : Gen.Mlkem.«red_sub» (x : Int) = (redSub x : Int) := by
   unfold Gen.Mlkem.«red_sub» redSub q
@@ -48,4 +48,4 @@ theorem gen_bsum (ab gap abp apb od : Nat) :
       Int.one_mul, Int.zero_mul, Int.zero_add, Nat.one_mul, Nat.zero_mul, Nat.zero_add]
     rw [← Int.natCast_add, gen_red_sub]
 
-end Rhodium.Kem
+end Basis.Kem

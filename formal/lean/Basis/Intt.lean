@@ -1,4 +1,4 @@
-import Rhodium.Ntt
+import Basis.Ntt
 
 /-!
 ML-DSA's inverse NTT as the kernels compute it is FIPS 204's Algorithm 42,
@@ -7,7 +7,7 @@ for every input with coefficients in [0, q): eight table-driven layers of
 The proof runs as `Ntt.lean`'s does, on `ilayers_symbolic`.
 -/
 
-namespace Rhodium.Dsa
+namespace Basis.Dsa
 
 variable {α : Type} [Inhabited α]
 
@@ -162,4 +162,4 @@ theorem rhoIntt_eq_alg42 (w : List Nat) (hl : w.length = 256) (hw : Reduced w) :
   intro x hx
   rw [red46_mod _ (scale_lt x (hr x hx)), Nat.mul_comm]
 
-end Rhodium.Dsa
+end Basis.Dsa

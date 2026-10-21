@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The public tables the kernels read, built once, as rhodium/tables.py
+//! The public tables the kernels read, built once, as basis/tables.py
 //! builds them. ρ has no array literals, so the twiddles and the
 //! butterfly's wiring come in as input spaces. Each is a public constant of
 //! FIPS 203; nothing here depends on a secret.
@@ -61,7 +61,7 @@ pub fn rows() -> BTreeMap<String, Vec<f64>> {
     rows
 }
 
-/// ML-DSA's tables (FIPS 204), as rhodium/dsa_kernels.py builds them: for
+/// ML-DSA's tables (FIPS 204), as basis/dsa_kernels.py builds them: for
 /// each of the 8 layers its row of ζ (Algorithm 41's ζ^BitRev8(m), 1753 a
 /// 512th root of unity mod q = 8380417), of the inverse's ζ (Algorithm 42's,
 /// its sign folded into the upper half's difference), of partners and of
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn the_first_twiddles_are_those_of_fips_203() {
         // Appendix A: ζ^BitRev7(1) = 17^64 = 1729, and γ_0 = 17. The whole
-        // tables are held to rhodium/tables.py in tests/crosscheck.rs.
+        // tables are held to basis/tables.py in tests/crosscheck.rs.
         let rows = rows();
         assert_eq!(rows["ZETA0"][0], 1729.0);
         assert_eq!(rows["GAMMA"][0], 17.0);
