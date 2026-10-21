@@ -6,8 +6,9 @@
 //! A directory, `$BASIS_TOKEN_DIR`, else `$XDG_DATA_HOME/basis-token`, else
 //! `~/.local/share/basis-token`, holds
 //!
-//! - `token`: the label, and the token's master key wrapped once under the
-//!   security officer's PIN and once under the user's;
+//! - `token`: the label, the master key's epoch (a random name, new with
+//!   each C_InitToken), and the master key wrapped once under the security
+//!   officer's PIN and once under the user's;
 //! - `objects/NAME`: one token object each, its attributes in the clear
 //!   for a public key, sealed under the master key otherwise.
 //!
@@ -15,6 +16,10 @@
 //! keys and objects are sealed with ChaCha20-Poly1305, an object's name
 //! bound in as associated data so that sealed objects cannot be swapped.
 //! A wrong PIN fails the seal's tag, so nothing else records the PINs.
+//!
+//! - `lock`: held while a process reads the record and writes on the
+//!   strength of it, so that two processes' changes do not undo each other
+//!   (formal/tla/Token.tla, where TLC found what happens without it).
 
 use std::fs;
 use std::io;
@@ -27,7 +32,7 @@ use zeroize::Zeroizing;
 
 pub type MasterKey = Zeroizing<[u8; 32]>;
 
-const TOKEN_MAGIC: &[u8] = b"BASIS-TOKEN-1\n";
+const TOKEN_MAGIC: &[u8] = b"BASIS-TOKEN-2\n";
 const OBJECT_MAGIC: &[u8] = b"BASIS-OBJECT-1\n";
 const ARGON2_M_KIB: u32 = 19 * 1024;
 const ARGON2_T: u32 = 2;
@@ -50,6 +55,8 @@ pub struct Wrap {
 #[derive(Clone)]
 pub struct Token {
     pub label: [u8; 32],
+    /// Which master key this is: a new one with each C_InitToken.
+    pub epoch: [u8; 16],
     pub so: Wrap,
     pub user: Option<Wrap>,
 }
@@ -129,6 +136,7 @@ impl Token {
     fn bytes(&self) -> Vec<u8> {
         let mut b = TOKEN_MAGIC.to_vec();
         b.extend_from_slice(&self.label);
+        b.extend_from_slice(&self.epoch);
         b.extend_from_slice(&self.so.bytes());
         match &self.user {
             Some(w) => {
@@ -142,17 +150,19 @@ impl Token {
 
     fn parse(b: &[u8]) -> Option<Token> {
         let b = b.strip_prefix(TOKEN_MAGIC)?;
-        if b.len() < 32 + WRAP_LEN + 1 {
+        if b.len() < 48 + WRAP_LEN + 1 {
             return None;
         }
         let label = b[..32].try_into().unwrap();
+        let epoch = b[32..48].try_into().unwrap();
+        let b = &b[16..];
         let so = Wrap::parse(&b[32..32 + WRAP_LEN])?;
         let user = match b[32 + WRAP_LEN] {
             0 if b.len() == 33 + WRAP_LEN => None,
             1 => Some(Wrap::parse(&b[33 + WRAP_LEN..])?),
             _ => return None,
         };
-        Some(Token { label, so, user })
+        Some(Token { label, epoch, so, user })
     }
 }
 
@@ -204,6 +214,23 @@ impl Store {
 
     fn objects_dir(&self) -> PathBuf {
         self.dir.join("objects")
+    }
+
+    /// The directory's lock, held until the file returned is dropped.
+    pub fn lock(&self) -> io::Result<fs::File> {
+        private_dir(&self.dir)?;
+        let mut o = fs::OpenOptions::new();
+        o.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        let f = o.open(self.dir.join("lock"))?;
+        f.lock()?;
+        Ok(f)
+    }
+
+    /// Whether an object is still stored.
+    pub fn exists(&self, name: &str) -> bool {
+        self.objects_dir().join(name).is_file()
     }
 
     /// The token's record; None before it is initialised.

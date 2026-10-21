@@ -7,7 +7,9 @@
    token's PINs and stored objects, from initialising it to finding a key
    pair again after the module was finalised and loaded afresh.
 
-     client MODULE.so WORKDIR   (the token in $BASIS_TOKEN_DIR, empty)
+     client MODULE.so WORKDIR   (the token in $BASIS_TOKEN_DIR, empty;
+                                 $BASIS_TOKEN_TOOL, basis-token, plays
+                                 another process using the same token)
 
    Prints one line per check and exits 1 if any fails. */
 #define CRYPTOKI_GNU 1
@@ -303,6 +305,48 @@ int main (int argc, char **argv)
   rv = f->C_Login (s3, CKU_USER, PIN (USER_PIN));
   CHECK (rv == CKR_PIN_INCORRECT, "the old PIN no longer opens it (rv 0x%lx)", rv);
   CHECK (RV (f->C_Login (s3, CKU_USER, PIN (USER_PIN2))) && count (s3, kept_t, 1, NULL) == 2, "the new one does, keys and all");
+
+  /* Another process, on the same token: it sees the kept pair, the private
+     half after the user's PIN. */
+  const char *tool = getenv ("BASIS_TOKEN_TOOL");
+  char cmd[1024];
+  CHECK (tool != NULL, "another process: basis-token");
+  if (!tool) tool = "false";
+  snprintf (cmd, sizeof cmd, "test \"$(%s list | grep -c kept)\" = 1", tool);
+  CHECK (sh (cmd) == 0, "another process sees the kept public key alone");
+  snprintf (cmd, sizeof cmd, "test \"$(echo %s | %s list --login | grep -c kept)\" = 2", USER_PIN2, tool);
+  CHECK (sh (cmd) == 0, "and both halves after the user's PIN");
+
+  /* What TLC found (formal/tla/Token.tla): another process initialising
+     the token again under a login of this one. Each must end the login,
+     not leave it working on a master key the token no longer has. */
+  char reinit[512];
+  snprintf (reinit, sizeof reinit, "printf '%%s\\n%%s\\n' %s %s | %s init 'client test'", SO_PIN, "user-pin-3", tool);
+  CHECK (sh (reinit) == 0, "another process initialises the token again");
+  ck_object_handle_t lp, ls;
+  rv = f->C_GenerateKeyPair (s3, &gen, kept_pub, 3, kept_priv, 2, &lp, &ls);
+  CHECK (rv == CKR_USER_NOT_LOGGED_IN, "no key is sealed under the master key from before (rv 0x%lx)", rv);
+  CHECK (RV (f->C_Login (s3, CKU_USER, PIN ("user-pin-3"))) && count (s3, kept_t, 1, NULL) == 0,
+         "the new user's PIN logs in; the old keys are gone");
+  CHECK (RV (f->C_GenerateKeyPair (s3, &gen, kept_pub, 3, kept_priv, 2, &kp, &ks)), "a new pair");
+  CHECK (RV (f->C_SignInit (s3, &md, ks)), "C_SignInit");
+  CHECK (sh (reinit) == 0, "the token initialised again meanwhile");
+  sl = sizeof sig;
+  rv = f->C_Sign (s3, (unsigned char *) msg, strlen (msg), sig, &sl);
+  CHECK (rv == CKR_USER_NOT_LOGGED_IN, "the key loaded before does not sign (rv 0x%lx)", rv);
+  CHECK (RV (f->C_Login (s3, CKU_USER, PIN ("user-pin-3"))) && RV (f->C_GenerateKeyPair (s3, &gen, kept_pub, 3, kept_priv, 2, &kp, &ks))
+         && RV (f->C_SignInit (s3, &md, ks)), "log in again, a new pair");
+  snprintf (cmd, sizeof cmd, "rm -f \"$BASIS_TOKEN_DIR\"/objects/*");
+  CHECK (sh (cmd) == 0, "another process destroys the stored keys");
+  sl = sizeof sig;
+  rv = f->C_Sign (s3, (unsigned char *) msg, strlen (msg), sig, &sl);
+  CHECK (rv == CKR_KEY_HANDLE_INVALID, "a destroyed key does not sign (rv 0x%lx)", rv);
+  CHECK (RV (f->C_Logout (s3)) && RV (f->C_Login (s3, CKU_SO, PIN (SO_PIN))), "the officer logs in");
+  CHECK (sh (reinit) == 0, "the token initialised again meanwhile");
+  rv = f->C_InitPIN (s3, PIN ("user-pin-4"));
+  CHECK (rv == CKR_USER_NOT_LOGGED_IN, "the officer's old master key does not become the user's (rv 0x%lx)", rv);
+  rv = f->C_Login (s3, CKU_USER, PIN ("user-pin-3"));
+  CHECK (rv == CKR_OK && count (s3, NULL, 0, NULL) == 0, "and the token is as the last initialisation left it (rv 0x%lx)", rv);
   rv = f->C_InitToken (slots[0], PIN (SO_PIN), lab);
   CHECK (rv == CKR_SESSION_EXISTS, "no C_InitToken while a session is open (rv 0x%lx)", rv);
   CHECK (RV (f->C_Finalize (NULL)), "C_Finalize");

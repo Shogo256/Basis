@@ -543,6 +543,27 @@ lists what it holds:
 printf '%s\n%s\n' "$SO_PIN" "$USER_PIN" | pkcs11/target/release/basis-token init mytoken
 ```
 
+Several processes can share one token, and how they interleave is checked
+by TLC (`formal/tla/Token.tla`, `tests/test_tla.py`). As first written,
+the module read the token's record and wrote it back without a lock, and
+went on with the master key it had logged in with whatever another process
+did meanwhile; TLC found four ways that goes wrong, each in 9 to 13 steps:
+a changed PIN comes back when two changes cross; an officer logged in
+before another process initialised the token again gives the user a PIN
+to the old master key; a user logged in before it seals a new key under
+the old master key, after which every login fails; and a key loaded before
+another process destroyed it, or initialised the token, still signs. The
+fix: the directory's `lock` is held from reading the record to writing on
+its strength, the record names its master key (an epoch, new with each
+`C_InitToken`), and a process checks under the lock that it is still the
+one it holds before it seals a key, sets a PIN or uses a stored key (else
+its login ends), and that the key's file is still there. TLC finds none of
+the four in any reachable state of two processes (16,868 states, 4 s) or
+of three (1,736,876 states, 2 min, `Token_TRUE_big.cfg`), and still finds
+each without the fix. The C client plays the other process with
+`basis-token` and checks each case; the module from before the fix fails
+seven of those checks.
+
 What a soft token cannot do: the master key and the keys in use are in the
 process's memory while the user is logged in, and nothing limits guesses at
 a stolen directory's PINs but Argon2's cost, so the PINs had best be long.
@@ -558,15 +579,16 @@ standard does; the module takes either (a value up to 2^16 is a length; above it
 
 `tests/test_pkcs11.py` builds the module and a C application written
 against the header alone (`pkcs11/tests/client.c`), which loads it with
-`dlopen` and runs 115 checks: initialising the token and setting both
+`dlopen` and runs 132 checks: initialising the token and setting both
 PINs, refusing a wrong PIN and a private key before login; over the six
 parameter sets, key pairs, both KEM directions with the shared secrets
 compared, signing and verifying with and without a context, tampering,
 import, finding by label, and the end of session objects; then a pair kept
 on the token and one destroyed, the module finalised and loaded afresh,
 the kept pair found again after login (only its public half before) and
-signing, its value still sensitive, the user's PIN changed. Another
-process, `basis-token`, then sees the kept pair too. OpenSSL 3.5 is the other party: it encapsulates to the
+signing, its value still sensitive, the user's PIN changed; then another
+process, `basis-token`, sees the kept pair too, and initialises the token
+again under this one's logins. OpenSSL 3.5 is the other party: it encapsulates to the
 token's ML-KEM key (the token decapsulates and the secrets agree) and
 verifies the token's ML-DSA signatures with their context.
 

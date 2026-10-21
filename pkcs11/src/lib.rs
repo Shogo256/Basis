@@ -169,8 +169,10 @@ struct State {
     store: Store,
     /// Who is logged in, CKU_USER or CKU_SO, for every session at once.
     login: Option<c_ulong>,
-    /// The token's master key, while someone is logged in.
+    /// The token's master key, while someone is logged in, and which one
+    /// it is (the record's epoch when they logged in).
     master: Option<MasterKey>,
+    epoch: Option<[u8; 16]>,
 }
 
 const MIN_PIN: usize = 4;
@@ -178,7 +180,7 @@ const MAX_PIN: usize = 255;
 
 impl State {
     fn new() -> State {
-        State { sessions: BTreeMap::new(), objects: BTreeMap::new(), next: 0, store: Store::from_env(), login: None, master: None }
+        State { sessions: BTreeMap::new(), objects: BTreeMap::new(), next: 0, store: Store::from_env(), login: None, master: None, epoch: None }
     }
 
     fn handle(&mut self) -> Handle {
@@ -205,9 +207,45 @@ impl State {
         self.store.token().map_err(|_| CKR_DEVICE_ERROR)
     }
 
+    fn lock(&self) -> Result<std::fs::File, Rv> {
+        self.store.lock().map_err(|_| CKR_DEVICE_ERROR)
+    }
+
+    /// With the directory locked: if the token was initialised again since
+    /// this login, the master key held is no longer the token's, and the
+    /// login is over.
+    fn check_epoch(&mut self) -> Result<(), Rv> {
+        if self.login.is_none() {
+            return Ok(());
+        }
+        let now = self.token()?.map(|t| t.epoch);
+        if now.is_none() || now != self.epoch {
+            self.logout();
+            return Err(CKR_USER_NOT_LOGGED_IN);
+        }
+        Ok(())
+    }
+
+    /// Before a stored key is used: the login still the token's, and the key
+    /// not destroyed by another process meanwhile.
+    fn live(&mut self, h: Handle) -> Result<(), Rv> {
+        let Some(file) = self.objects.get(&h).and_then(|o| o.file.clone()) else { return Ok(()) };
+        let _lock = self.lock()?;
+        self.check_epoch()?;
+        if !self.store.exists(&file) {
+            self.objects.remove(&h);
+            return Err(CKR_KEY_HANDLE_INVALID);
+        }
+        Ok(())
+    }
+
     /// Bring the stored objects in: those another process made, the sealed
     /// ones once the user has logged in; and drop those destroyed elsewhere.
     fn sync(&mut self) -> Result<(), Rv> {
+        let _lock = self.lock()?;
+        // A login from before the token was initialised again ends here,
+        // rather than fail to open what the new master key sealed.
+        let _ = self.check_epoch();
         let names = self.store.names().map_err(|_| CKR_DEVICE_ERROR)?;
         self.objects.retain(|_, o| o.file.as_ref().is_none_or(|f| names.binary_search(f).is_ok()));
         let loaded: Vec<String> = self.objects.values().filter_map(|o| o.file.clone()).collect();
@@ -254,6 +292,11 @@ impl State {
     /// Add an object made by this process, storing it if it is a token one.
     fn add(&mut self, mut o: Object) -> Result<Handle, Rv> {
         if o.token {
+            let _lock = self.lock()?;
+            if o.class != CKO_PUBLIC_KEY {
+                // Never sealed under a master key the token no longer has.
+                self.check_epoch()?;
+            }
             let master = if o.class == CKO_PUBLIC_KEY { None } else { Some(self.master.as_ref().ok_or(CKR_USER_NOT_LOGGED_IN)?) };
             o.file = Some(self.store.put(&object_body(&o), master).map_err(|_| CKR_DEVICE_ERROR)?);
         }
@@ -266,6 +309,7 @@ impl State {
     fn logout(&mut self) {
         self.login = None;
         self.master = None;
+        self.epoch = None;
         self.objects.retain(|_, o| !(o.file.is_some() && o.class != CKO_PUBLIC_KEY));
     }
 }
@@ -622,10 +666,16 @@ pub unsafe extern "C" fn basis_p11_Login(session: Handle, user: c_ulong, pin_: *
         let Some(master) = wrap.unwrap(pin) else { return CKR_PIN_INCORRECT };
         s.login = Some(user);
         s.master = Some(master);
+        s.epoch = Some(token.epoch);
         if user == CKU_USER {
             if let Err(rv) = s.sync() {
                 s.logout();
                 return rv;
+            }
+            // Initialised again between reading the record and loading the
+            // keys: this PIN opened a master key that is gone.
+            if s.login.is_none() {
+                return CKR_PIN_INCORRECT;
             }
         }
         CKR_OK
@@ -665,6 +715,9 @@ pub unsafe extern "C" fn basis_p11_InitToken(slot: c_ulong, so_pin: *mut c_uchar
             return CKR_ARGUMENTS_BAD;
         }
         let pin = tri!(unsafe { pin(so_pin, so_len) });
+        // Checked, cleared and written under the lock: another process's
+        // change in between would be undone.
+        let _lock = tri!(s.lock());
         if let Some(old) = tri!(s.token()) {
             if old.so.unwrap(pin).is_none() {
                 return CKR_PIN_INCORRECT;
@@ -674,7 +727,8 @@ pub unsafe extern "C" fn basis_p11_InitToken(slot: c_ulong, so_pin: *mut c_uchar
         let so = tri!(Wrap::new(&master, pin).map_err(|_| CKR_FUNCTION_FAILED));
         // SAFETY: a label is 32 bytes, blank-padded.
         let label: [u8; 32] = unsafe { std::slice::from_raw_parts(label, 32) }.try_into().unwrap();
-        if s.store.clear().and_then(|_| s.store.write_token(&Token { label, so, user: None })).is_err() {
+        let epoch = tri!(store::random::<16>().map_err(|_| CKR_FUNCTION_FAILED));
+        if s.store.clear().and_then(|_| s.store.write_token(&Token { label, epoch, so, user: None })).is_err() {
             return CKR_DEVICE_ERROR;
         }
         s.objects.retain(|_, o| o.file.is_none());
@@ -696,6 +750,10 @@ pub unsafe extern "C" fn basis_p11_InitPIN(session: Handle, pin_: *mut c_uchar, 
             return CKR_USER_NOT_LOGGED_IN;
         }
         let pin = tri!(unsafe { pin(pin_, pin_len) });
+        let _lock = tri!(s.lock());
+        // The officer's master key must still be the token's: else the
+        // user's PIN would open a key the token no longer has.
+        tri!(s.check_epoch());
         let Some(mut token) = tri!(s.token()) else { return CKR_USER_PIN_NOT_INITIALIZED };
         let master = s.master.as_ref().unwrap();
         token.user = Some(tri!(Wrap::new(master, pin).map_err(|_| CKR_FUNCTION_FAILED)));
@@ -717,6 +775,7 @@ pub unsafe extern "C" fn basis_p11_SetPIN(session: Handle, old: *mut c_uchar, ol
             return CKR_SESSION_HANDLE_INVALID;
         }
         let (old, new) = (tri!(unsafe { pin(old, old_len) }), tri!(unsafe { pin(new, new_len) }));
+        let _lock = tri!(s.lock());
         let Some(mut token) = tri!(s.token()) else { return CKR_USER_PIN_NOT_INITIALIZED };
         let so = s.login == Some(CKU_SO);
         let wrap = if so { Some(&token.so) } else { token.user.as_ref() };
@@ -799,6 +858,7 @@ pub extern "C" fn basis_p11_DestroyObject(session: Handle, object: Handle) -> Rv
         }
         let Some(file) = s.object(object).map(|o| o.file.clone()) else { return CKR_OBJECT_HANDLE_INVALID };
         if let Some(f) = file {
+            let _lock = tri!(s.lock());
             if s.store.remove(&f).is_err() {
                 return CKR_DEVICE_ERROR;
             }
@@ -1068,6 +1128,20 @@ pub unsafe extern "C" fn basis_p11_SignInit(session: Handle, mechanism: *mut Mec
 /// # Safety
 /// `signature` and `signature_len` as C_Sign's.
 unsafe fn sign(s: &mut State, session: Handle, whole: Option<&[u8]>, signature: *mut c_uchar, signature_len: *mut c_ulong) -> Rv {
+    // The stored key still there, and still the token's.
+    match s.sessions.get(&session).map(|x| &x.operation) {
+        None => return CKR_SESSION_HANDLE_INVALID,
+        Some(Some(Operation::Sign { key, .. })) => {
+            let key = *key;
+            if let Err(rv) = s.live(key) {
+                if let Some(x) = s.sessions.get_mut(&session) {
+                    x.operation = None;
+                }
+                return rv;
+            }
+        }
+        Some(_) => return CKR_OPERATION_NOT_INITIALIZED,
+    }
     let Some(sess) = s.sessions.get(&session) else { return CKR_SESSION_HANDLE_INVALID };
     let Some(Operation::Sign { key, context, deterministic, parts }) = &sess.operation else {
         return CKR_OPERATION_NOT_INITIALIZED;
@@ -1337,6 +1411,7 @@ pub unsafe extern "C" fn basis_p11_DecapsulateKey(
         if !s.sessions.contains_key(&session) {
             return CKR_SESSION_HANDLE_INVALID;
         }
+        tri!(s.live(private_key));
         let (set, dk) = match s.object(private_key) {
             Some(o) if o.class == CKO_PRIVATE_KEY => match o.kind {
                 Kind::Kem(set) if o.decapsulate => (set, Zeroizing::new(o.value.to_vec())),

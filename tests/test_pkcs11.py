@@ -67,20 +67,16 @@ class Pkcs11Module(unittest.TestCase):
                                  str(MODULE_DIR / "tests" / "client.c"), "-o", str(client), "-ldl"],
                                 capture_output=True, text=True)
             self.assertEqual(cc.returncode, 0, cc.stderr)
+            tool = MODULE_DIR / "target" / "release" / "basis-token"
             run = subprocess.run([str(client), str(module), tmp], capture_output=True, text=True,
-                                 env=dict(os.environ, BASIS_TOKEN_DIR=str(token)))
+                                 env=dict(os.environ, BASIS_TOKEN_DIR=str(token), BASIS_TOKEN_TOOL=str(tool)))
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn("\n0 failures", run.stdout)
-            self.assertGreaterEqual(run.stdout.count("\nok "), 110, run.stdout)
-            # The kept pair, seen by another process: its public half by
-            # anyone, its private half after the user's (changed) PIN.
-            public = basis_token(token, "list")
-            self.assertEqual(public.returncode, 0, public.stderr)
-            self.assertEqual(public.stdout.count("\n"), 1, public.stdout)
-            self.assertIn('public key   ML-DSA-65    label "kept"', public.stdout)
-            both = basis_token(token, "list", "--login", stdin="user-pin-2\n")
-            self.assertEqual(both.stdout.count('label "kept"'), 2, both.stdout + both.stderr)
-            self.assertNotEqual(basis_token(token, "list", "--login", stdin="user-pin-1\n").returncode, 0)
+            # Among them, basis-token as another process on the same token:
+            # it sees what this one stored, and initialises the token again
+            # under this one's login (formal/tla/Token.tla's cases).
+            self.assertGreaterEqual(run.stdout.count("\nok "), 125, run.stdout)
+            self.assertIn("ok    a destroyed key does not sign", run.stdout)
 
     @unittest.skipUnless(PROVIDER.exists() and pathlib.Path("/usr/include/openssl/evp.h").exists(),
                          "needs pkcs11-provider ($PKCS11_PROVIDER) and OpenSSL's headers")
