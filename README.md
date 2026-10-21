@@ -95,24 +95,32 @@ python3 -m unittest discover -s tests -t .
 ```
 
 ```bash
-scripts/layer3.sh
-```
-
-```bash
-python3 formal/prove.py red24 && python3 formal/prove.py --dsa
+scripts/layer3.sh --no-circuit
 ```
 
 ```bash
 (cd formal/lean && lake build) && rocq compile formal/rocq/NttLayers.v
 ```
 
-```bash
-python3 ct/audit.py && python3 ct/dudect.py
-```
+Circuits and side channels are designed outside Rhodium (see Scope, below);
+their checks are kept and still run, but are no longer part of these:
+`scripts/layer3.sh` without `--no-circuit`, `python3 formal/prove.py`
+(`--dsa`), `python3 ct/audit.py`, `ct/dudect.py`, `ct/host_audit.py`.
 
 ```bash
 cd host && cargo test --release && target/release/bench && target/release/dudect
 ```
+
+## Scope
+
+Rhodium is the arithmetic of the two standards for the CPU, as a Rust
+crate. Hardware (the SystemVerilog circuits ρ also writes, their proofs and
+their synthesis) and side-channel protection (timing tests, the
+constant-time audits) are being designed as a separate system, and are not
+part of Rhodium's checks from 2026-10-21; the kernels are still compiled
+with `rhoc --constant-time`, which costs nothing. The circuits' and timing
+tests' results below are a record of what they showed when they were run,
+and some predate the latest reductions (said where).
 
 ## Results
 
@@ -279,10 +287,18 @@ The Rust host's numbers are the best of four runs of
 OpenSSL's (`openssl speed -seconds 3`, the better of two) measured
 alongside; the machine's other work moves a run's best by about a tenth.
 The Python host's rows are from before the vector gather and the new
-`red24`. The Rust host takes 4.2 times OpenSSL's time for Encaps-768 (it
+`red24` (measured again on battery, which is slower all round: Encaps-768
+1.32 ms). The Rust host takes 4.2 times OpenSSL's time for Encaps-768 (it
 was six), OpenSSL's arithmetic being hand-written in integers: at first the
 kernels were 177 us of Encaps-768's 254 (its eleven calls, each measured at
-the C ABI), so the host is not what is slow. Encaps on four threads at once
+the C ABI). Now, timed inside the host, Encaps-768 is 47 % kernels, 25 %
+hashing (Â's nine SHAKE-128 streams, the PRF, H(ek), G) and 27 % the rest
+(decoding, sampling, encoding, the key check); Decaps alike. The kernels
+alone take more than OpenSSL's whole Encaps: they compute in binary64, four
+lanes to an AVX2 register, where OpenSSL's NTT works on 16-bit integers,
+sixteen to a register. Closing that would take integer or single-precision
+lanes in ρ, which the fixed-point and integer models the proofs rest on do
+not have; it was not attempted. Encaps on four threads at once
 gives three times one thread's calls, on four cores.
 
 **Circuits on an ECP5-85k**, as they were at 32 bits, before `red24` became
@@ -339,9 +355,11 @@ for ρ (§2, §8): its q = 8380417 makes a product of two coefficients reach
 q^2 < 2^46, and a Barrett reduction of that passes 2^53, where binary64 stops
 being exact. That mode was not built. q = 2^23 - 2^13 + 1, so 2^23 = 8191 (mod
 q), and folding the bits above 2^23 down, times 8191, keeps the residue and
-shrinks the value: `fold23(X)` is exactly X - ⌊X / 2^23⌋·q, and three folds
-take any X < 2^46 under 2^36, 2^27 and then 2q, with no intermediate above X;
-one conditional subtraction finishes (`red46`). ML-DSA's arithmetic is
+shrinks the value: `fold23(X)` is exactly X - ⌊X / 2^23⌋·q, and one fold
+takes any X < 2^46 under 2^36 + 2^23; a Barrett reduction with m = ⌊2^39 /
+q⌋ = 65600 (its product under 2^52.1) and one conditional subtraction
+finish (`barrett39`, `red46`). Until 2026-10-21 three folds did the work of
+the Barrett step, a third more operations. ML-DSA's arithmetic is
 therefore in binary64 like ML-KEM's, every value an integer under 2^53, with
 no change to the language (`kernels/mldsa.rho`). Decompose divides by 2γ2 with
 a product and a power-of-two shift (⌊s·M / 2^47⌋, M = 738919104 or 268697856,
@@ -372,16 +390,20 @@ calls of each are kept, 4,988 over the 59 kernels. On every one the compiled
 kernel equals the interpreter in binary64, the interpreter in 64-bit fixed
 point (`Fixed<64, 0>`) equals it, the 64-bit circuit under Verilator, as
 written and fused, equals the fixed-point interpreter, and the jitted JAX
-module equals the kernel (with ML-KEM's 1,872 calls: 64 min).
+module equals the kernel (with ML-KEM's 1,872 calls: 64 min). With
+`barrett39` it was run again without the circuits (`--no-circuit`): every
+call equal, 4 min.
 
 **Layer 4.** sby with bitwuzla on the 64-bit circuits (`prove.py --dsa`):
-`fold23` is X - ⌊X / 2^23⌋·q for every X < 2^46 (26 s), whence `red46` with
-`red_sub` and the bounds above; `red27`, `red_sub`, `combine`, `isum`,
+`fold23` is X - ⌊X / 2^23⌋·q for every X < 2^46 (26 s), and `barrett39` is Y
+mod q for every Y < 2^36 + 2^23 (71 s on the RTL; its netlist was not
+proved), whence `red46`; `red27`, `red_sub`, `combine`, `isum`,
 `ipick`, Power2Round's two halves, HighBits and LowBits for both γ2, both
 hints for both, and `centred` are proved on the RTL in 1–12 s each and on the
 netlist in 1–42 s; each with its meaning one off fails. `red46` whole, X mod q
-over all of [0, 2^46), did not finish in 30 min, nor `fold23` on the netlist
-in an hour. The proof found the one fault this stage had: the kernels
+over all of [0, 2^46), did not finish in 30 min with three folds nor in 28
+with one and a Barrett, nor `fold23` on the netlist in an hour; Lean proves
+it whole (M7, below). The proof found the one fault this stage had: the kernels
 compared against halves (`Q1 > 43.5`), right in binary64, but in fixed point
 with no fraction bits a literal rounds to an integer, half away from zero,
 and `Q1 > 44` drops the case Q1 = 44; HighBits, LowBits and both hints were
@@ -394,8 +416,11 @@ instruction in the machine code. `ct/dudect.py` on the ten kernels that see
 secrets (s1 and t0 through both NTTs and the pointwise product, the mask y
 through the matrix product, w through HighBits, the low bits' norm and the
 hint, z's norm, Power2Round, a sum), a million calls each: |t| at most 2.47,
-A/A at most 2.15. `ct/host_audit.py` finds no division on the Rust host's
-secret path (1,202 functions, ML-DSA's with ML-KEM's). What takes a variable
+A/A at most 2.15 (with three folds in `red46`; with `barrett39`, before
+side channels left Rhodium's checks, the four transform and product
+kernels gave |t| at most 2.97, A/A 2.11). `ct/host_audit.py` finds no
+division on the Rust host's secret path (1,202 functions with rustc 1.96,
+1,225 with 1.98, ML-DSA's with ML-KEM's). What takes a variable
 time does so as FIPS 204 has it: Sign repeats until a candidate passes its
 checks, and the rejection sampling is of Â (public ρ), of s1 and s2 (the
 secret ρ', whose rejected bytes are discarded) and of SampleInBall (c̃). A
@@ -413,8 +438,17 @@ alongside, the better of two `openssl speed` runs):
 | ML-DSA-87, Rust host | 504 us | 1,995; 2,595–2,765 us | 560 us |
 | ML-DSA-44 / -65 / -87, OpenSSL | 131 / 227 / 331 us | 729 / 1,182 / 1,412 us | 145 / 225 / 350 us |
 
-1.2 to 1.6 times OpenSSL's, where ML-KEM is six: ML-DSA's time goes mostly
-to SHAKE (Â, the mask, the hashes), which both do alike. (On battery, at
+1.2 to 1.6 times OpenSSL's, where ML-KEM is four. That ML-DSA's time went
+mostly to SHAKE, as this said, was a guess, and wrong: timed inside the
+host (a counter around every kernel call), the kernels are 63–69 % of Sign
+and 32–42 % of KeyGen, SHAKE and the host's own work the rest. `red46`
+was most of the kernels' arithmetic; as one fold and a Barrett step
+(`barrett39`) where it was three folds, the kernels take a fifth less and
+Sign 10–18 % less (two runs of each, alternated, the same conditions:
+ML-DSA-44 1,528 and 1,548 us to 1,296 and 1,233; -65 2,512 and 2,392 to
+2,208 and 2,089; -87 2,839 and 2,704 to 2,555 and 2,527, in the
+instrumented build). The table above is from before that change; the
+charger was off when it was to be measured again. (On battery, at
 the `powersave` governor's 0.8 GHz and before the gather, the Rust host took
 1.3 to 1.8 times OpenSSL's, which ran alongside it.)
 
