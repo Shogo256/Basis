@@ -329,6 +329,60 @@ mod tests {
         Store { dir: d }
     }
 
+    use proptest::prelude::*;
+
+    proptest! {
+        // What is read back from the directory may be anything: a file
+        // damaged, truncated or written by someone else. Reading it gives
+        // a record, None or an error, never a panic.
+        #[test]
+        fn any_token_record_reads_without_panic(b in proptest::collection::vec(any::<u8>(), 0..400)) {
+            let _ = Token::parse(&b);
+            let mut framed = TOKEN_MAGIC.to_vec();
+            framed.extend_from_slice(&b);
+            let _ = Token::parse(&framed);
+            let _ = Wrap::parse(&b);
+        }
+
+        #[test]
+        fn a_token_record_reads_back_as_written(label in any::<[u8; 32]>(), epoch in any::<[u8; 16]>(), user in any::<bool>()) {
+            let master = Zeroizing::new(random::<32>().unwrap());
+            // The cheapest Argon2 the parameters allow: the format, not the
+            // cost, is under test.
+            let quick = |pin: &[u8]| {
+                let mut w = Wrap::new(&master, pin).unwrap();
+                w.m = 8;
+                w.t = 1;
+                w
+            };
+            let t = Token { label, epoch, so: quick(b"so-pin"), user: user.then(|| quick(b"user-pin")) };
+            let back = Token::parse(&t.bytes()).unwrap();
+            prop_assert_eq!(back.label, label);
+            prop_assert_eq!(back.epoch, epoch);
+            prop_assert_eq!(back.so.bytes(), t.so.bytes());
+            prop_assert_eq!(back.user.map(|w| w.bytes()), t.user.map(|w| w.bytes()));
+        }
+    }
+
+    #[test]
+    fn any_object_file_reads_without_panic() {
+        let s = temp();
+        let master = Zeroizing::new(random::<32>().unwrap());
+        private_dir(&s.objects_dir()).unwrap();
+        let name = "0".repeat(32);
+        proptest!(|(b in proptest::collection::vec(any::<u8>(), 0..300), sealed in any::<bool>())| {
+            let mut file = OBJECT_MAGIC.to_vec();
+            if sealed { file.push(1) }
+            file.extend_from_slice(&b);
+            for content in [&b[..], &file[..]] {
+                fs::write(s.objects_dir().join(&name), content).unwrap();
+                let _ = s.get(&name, None);
+                let _ = s.get(&name, Some(&master));
+            }
+        });
+        fs::remove_dir_all(s.dir).unwrap();
+    }
+
     #[test]
     fn a_pin_opens_its_wrap_and_no_other() {
         let master = Zeroizing::new(random::<32>().unwrap());
