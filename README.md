@@ -545,6 +545,20 @@ session objects. OpenSSL 3.5 is the other party: it encapsulates to the
 token's ML-KEM key (the token decapsulates and the secrets agree) and
 verifies the token's ML-DSA signatures with their context.
 
+OpenSSL applications need no provider of Basis's own: pkcs11-provider
+1.2.0 (Debian's and Ubuntu's `pkcs11-provider`) loads the module and
+carries ML-KEM and ML-DSA to it. `pkcs11/tests/via_openssl.c`, an
+application of the system's OpenSSL 3.5.5 built against nothing of
+Basis, makes all six key pairs on the token through
+`EVP_PKEY_keygen`, signs there and has OpenSSL's own ML-DSA verify (and
+refuse a flipped bit), and has OpenSSL's own ML-KEM encapsulate to the
+token, which decapsulates to the same secret: 31 checks, and the
+provider's log shows the six key pairs, three signatures and three
+decapsulations reaching the module. The test skips without
+pkcs11-provider; `PKCS11_PROVIDER` names its `pkcs11.so` if it is not
+installed. Since the token keeps nothing between processes, the
+`openssl` command line can make a key there but not use it afterwards.
+
 ## Proofs in Lean and Rocq (M7)
 
 The specification's M7 proves the arithmetic in a proof assistant, where
