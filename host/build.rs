@@ -94,6 +94,10 @@ fn main() {
                 cmd.arg(&rho).arg("-o").arg(&so).arg("--emit-static").arg(&lib);
                 cmd.args(["--symbol-prefix", &format!("rhodium_{name}")]);
                 cmd.args(["--threads", "1", "--constant-time", "--public", *public, "--explain"]);
+                // ML-KEM's kernels are single precision (kernels/mlkem.rho).
+                if !name.starts_with("dsa_") {
+                    cmd.arg("--f32");
+                }
                 if portable {
                     cmd.arg("--portable");
                 }
@@ -116,7 +120,7 @@ fn main() {
     for (name, _, _) in &work {
         println!("cargo:rustc-link-lib=static=rhodium_{name}");
         externs.push_str(&format!(
-            "    fn rhodium_{name}_exec_spaces(spaces: *const *mut f64);\n    \
+            "    fn rhodium_{name}_exec_spaces(spaces: *const *mut c_void);\n    \
              fn rhodium_{name}_metadata() -> *const c_char;\n    fn rhodium_{name}_zeroize();\n"
         ));
         entries.push_str(&format!(

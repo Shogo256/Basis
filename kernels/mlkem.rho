@@ -9,22 +9,30 @@
  *   - a `⌷` index is built from `⍳` and the public tables only;
  *   - no `⇒`: the number of sweeps never depends on the data.
  * Every coefficient stays in [0, q); every product of two is reduced before
- * the next one is taken, so no intermediate reaches 2^49 and binary64 holds
- * each exactly (bounds per line). Circuits are therefore 64 bits wide
- * (`--fixed 64.0`), as ML-DSA's are.
+ * the next one is taken, so every whole-number value is under q^2 < 2^24
+ * and single precision holds each exactly (bounds per line): the kernels
+ * are compiled with `--f32`, eight lanes to a vector where binary64 has
+ * four. The one value that is not a whole number is red24's estimate of a
+ * quotient, which is checked, not assumed: see red24.
  */
 
 /* [0, 2q) → [0, q). Largest intermediate 2q. */
 red_sub:{ X (X - (3329.0 × (ind (X >= 3329.0)))) }
 
-/* [0, 2^24) → [0, q): Barrett with m = ⌊2^36 / q⌋ = 20642678. The quotient
-   ⌊X·m / 2^36⌋ is exact or one short for every X < 2^24 (checked over all
-   of them, and proved in formal/), so one red_sub finishes. Largest
-   intermediate X·m < 2^48.4. It replaced two folds by 2^16 ≡ 2285 and a
-   Barrett on [0, 86101), which kept every value under 2^29 for 32-bit
-   circuits and took three times the operations. An expression, not a
-   flow, so that a whole reduction is part of the sweep that calls it. */
-red24:{ X (red_sub (X - ((⌊((X × 20642678.0) / 68719476736.0)) × 3329.0))) }
+/* (-q, 2q) → [0, q): one subtraction or one addition of q. */
+rfix:{ R ((R + (3329.0 × (ind (R < 0.0)))) - (3329.0 × (ind (R >= 3329.0)))) }
+
+/* [0, q^2) → [0, q): Barrett with the reciprocal. ⌊X·(1/q)⌋, in single
+   precision, is ⌊X / q⌋ or one off either way (X / q is under 3329 and its
+   rounding error under 2^-12, against a distance of at least 1/q from the
+   next integer unless it is one), so X less that many q is in (-q, 2q) and
+   rfix finishes. That product's error is the language's floating point, so
+   it is not left to an argument: check/src/bin/exhaust.rs runs the compiled
+   single-precision kernel on every X < 2^24 and compares each with X mod q.
+   Every other value is a whole number under 2^24. It replaced Barrett with
+   m = ⌊2^36 / q⌋ (whole numbers up to 2^48.4, so binary64 only), and before
+   that two folds by 2^16 and a Barrett on what was left (under 2^29). */
+red24:{ X (rfix (X - ((⌊(X × 0.00030039050765)) × 3329.0))) }
 
 /* Algorithm 9's butterfly once T = ζ·f' mod q is known: the lower half
    (U = 0) takes f + T, the upper (U = 1) f' - T, each reduced from [0, 2q)

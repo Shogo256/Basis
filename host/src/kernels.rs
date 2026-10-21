@@ -18,12 +18,12 @@
 //! under a lock of its own.
 
 use std::collections::BTreeMap;
-use std::ffi::{c_char, CStr};
+use std::ffi::{c_char, c_void, CStr};
 use std::path::Path;
 
 use crate::tables;
 
-type Exec = unsafe extern "C" fn(*const *mut f64);
+type Exec = unsafe extern "C" fn(*const *mut c_void);
 type Metadata = unsafe extern "C" fn() -> *const c_char;
 type Zeroize = unsafe extern "C" fn();
 
@@ -31,8 +31,8 @@ type Zeroize = unsafe extern "C" fn();
 enum Slot {
     /// A data input, by name, with its cells.
     Input(String, usize),
-    /// A table, bound once at load.
-    Table(*mut f64),
+    /// A table, bound once at load, at the kernel's precision.
+    Table(*mut c_void),
     Output(usize),
     /// An intermediate: null, the kernel's own.
     Own,
@@ -43,6 +43,10 @@ pub struct Kernel {
     exec: Exec,
     zeroize: Zeroize,
     slots: Vec<Slot>,
+    /// Single precision (ML-KEM's kernels, see kernels/mlkem.rho): inputs
+    /// are converted to f32 for the call and OUTPUT back, every value a
+    /// whole number under 2^24, so nothing is lost either way.
+    single: bool,
     /// None when the kernel is reentrant.
     lock: Option<std::sync::Mutex<()>>,
     // Kept last so the library outlives the function pointers above; None
@@ -68,7 +72,7 @@ unsafe impl Send for Kernel {}
 unsafe impl Sync for Kernel {}
 
 impl Kernel {
-    fn load(path: &Path, tables: &BTreeMap<String, Box<[f64]>>) -> Result<Kernel, String> {
+    fn load(path: &Path, tables: (&Rows<f64>, &Rows<f32>)) -> Result<Kernel, String> {
         let name = path.file_stem().unwrap().to_string_lossy().to_string();
         let fail = |what: String| format!("{}: {what}", path.display());
         // SAFETY: the library is a ρ kernel built by build.rs (or given by
@@ -92,15 +96,17 @@ impl Kernel {
         exec: Exec,
         metadata: Metadata,
         zeroize: Zeroize,
-        tables: &BTreeMap<String, Box<[f64]>>,
+        tables: (&Rows<f64>, &Rows<f32>),
     ) -> Result<Kernel, String> {
         let fail = |what: String| format!("{name}: {what}");
         // SAFETY: a ρ kernel's metadata is a static NUL-terminated string.
         let meta = unsafe { CStr::from_ptr(metadata()) }.to_string_lossy().to_string();
         let meta: serde_json::Value = serde_json::from_str(&meta).map_err(|e| fail(e.to_string()))?;
-        if meta["precision"] != "f64" {
-            return Err(fail("not a binary64 kernel".to_string()));
-        }
+        let single = match meta["precision"].as_str() {
+            Some("f64") => false,
+            Some("f32") => true,
+            _ => return Err(fail("neither binary64 nor single precision".to_string())),
+        };
         let reentrant = meta["reentrant"] == true;
         let mut slots = Vec::new();
         for space in meta["spaces"].as_array().ok_or_else(|| fail("no spaces".to_string()))? {
@@ -108,22 +114,29 @@ impl Kernel {
             let cells: usize = space["shape"].as_array().into_iter().flatten().map(|d| d.as_u64().unwrap_or(0) as usize).product();
             let slot = match space["role"].as_str() {
                 Some("output") => Slot::Output(cells),
-                Some("input") => match tables.get(&space_name) {
-                    Some(row) if row.len() == cells => Slot::Table(row.as_ptr() as *mut f64),
-                    Some(_) => return Err(fail(format!("table {space_name} is not {cells} cells"))),
-                    None => Slot::Input(space_name, cells),
+                Some("input") => match (tables.0.get(&space_name), tables.1.get(&space_name)) {
+                    (Some(row), Some(row32)) if row.len() == cells => Slot::Table(if single {
+                        row32.as_ptr() as *mut c_void
+                    } else {
+                        row.as_ptr() as *mut c_void
+                    }),
+                    (Some(_), _) => return Err(fail(format!("table {space_name} is not {cells} cells"))),
+                    _ => Slot::Input(space_name, cells),
                 },
                 _ => Slot::Own,
             };
             slots.push(slot);
         }
         let lock = (!reentrant).then(|| std::sync::Mutex::new(()));
-        Ok(Kernel { name, exec, zeroize, slots, lock, _library: None })
+        Ok(Kernel { name, exec, zeroize, slots, single, lock, _library: None })
     }
 
     /// Run the kernel on its data inputs, by name, into `out`.
     pub fn call(&self, inputs: &[(&str, &[f64])], out: &mut [f64]) {
-        let mut table: Vec<*mut f64> = Vec::with_capacity(self.slots.len());
+        if self.single {
+            return SINGLES.with(|s| self.call_single(&mut s.borrow_mut(), inputs, out));
+        }
+        let mut table: Vec<*mut c_void> = Vec::with_capacity(self.slots.len());
         for slot in &self.slots {
             table.push(match slot {
                 Slot::Input(name, cells) => {
@@ -133,12 +146,12 @@ impl Kernel {
                         .unwrap_or_else(|| panic!("{}: no input {name}", self.name))
                         .1;
                     assert_eq!(given.len(), *cells, "{}: {name} has {} cells, the kernel wants {cells}", self.name, given.len());
-                    given.as_ptr() as *mut f64
+                    given.as_ptr() as *mut c_void
                 }
                 Slot::Table(ptr) => *ptr,
                 Slot::Output(cells) => {
                     assert_eq!(out.len(), *cells, "{}: OUTPUT has {} cells, the kernel writes {cells}", self.name, out.len());
-                    out.as_mut_ptr()
+                    out.as_mut_ptr() as *mut c_void
                 }
                 Slot::Own => std::ptr::null_mut(),
             });
@@ -151,6 +164,67 @@ impl Kernel {
         // OUTPUT written, nothing is kept after the call returns, and the
         // kernel is reentrant or no other call of it runs meanwhile.
         unsafe { (self.exec)(table.as_ptr()) }
+    }
+
+    /// A single-precision kernel's call: the inputs converted into this
+    /// thread's scratch, OUTPUT converted back, the scratch wiped after (it
+    /// held secrets as the f64 buffers do). The scratch is kept for the
+    /// thread's next call, so nothing is allocated, and wiped by one memset
+    /// the compiler may not drop, where element-by-element volatile writes
+    /// took 49 us of a Decaps.
+    fn call_single(&self, scratch: &mut Vec<f32>, inputs: &[(&str, &[f64])], out: &mut [f64]) {
+        let mut offsets = Vec::with_capacity(self.slots.len());
+        let mut total = 0usize;
+        for slot in &self.slots {
+            let cells = match slot {
+                Slot::Input(_, cells) | Slot::Output(cells) => *cells,
+                _ => 0,
+            };
+            offsets.push(total);
+            total += cells;
+        }
+        if scratch.len() < total {
+            scratch.resize(total, 0.0);
+        }
+        let base = scratch.as_mut_ptr();
+        let mut table: Vec<*mut c_void> = Vec::with_capacity(self.slots.len());
+        for (slot, &at) in self.slots.iter().zip(&offsets) {
+            table.push(match slot {
+                Slot::Input(name, cells) => {
+                    let given = inputs
+                        .iter()
+                        .find(|(n, _)| n == name)
+                        .unwrap_or_else(|| panic!("{}: no input {name}", self.name))
+                        .1;
+                    assert_eq!(given.len(), *cells, "{}: {name} has {} cells, the kernel wants {cells}", self.name, given.len());
+                    for (d, &v) in scratch[at..at + cells].iter_mut().zip(given) {
+                        *d = v as f32;
+                    }
+                    unsafe { base.add(at) as *mut c_void }
+                }
+                Slot::Table(ptr) => *ptr,
+                Slot::Output(cells) => {
+                    assert_eq!(out.len(), *cells, "{}: OUTPUT has {} cells, the kernel writes {cells}", self.name, out.len());
+                    unsafe { base.add(at) as *mut c_void }
+                }
+                Slot::Own => std::ptr::null_mut(),
+            });
+        }
+        let _held = self.lock.as_ref().map(|l| l.lock().unwrap_or_else(|e| e.into_inner()));
+        // SAFETY: as in `call`, the pointers into this thread's scratch at
+        // disjoint offsets of the cells the metadata gives.
+        unsafe { (self.exec)(table.as_ptr()) }
+        for (slot, &at) in self.slots.iter().zip(&offsets) {
+            if let Slot::Output(cells) = slot {
+                for (o, &v) in out.iter_mut().zip(&scratch[at..at + cells]) {
+                    *o = v as f64;
+                }
+            }
+        }
+        // SAFETY: the scratch is ours and `total` cells long; the fence
+        // keeps the writes from being dropped as dead before the next use.
+        unsafe { std::ptr::write_bytes(base, 0, total) };
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
     }
 
     /// `rho_kernel_zeroize`: overwrite the stack the kernel's calls used,
@@ -170,8 +244,28 @@ impl Kernel {
 pub struct Kernels {
     kernels: BTreeMap<String, Kernel>,
     // Read through the kernels' table pointers; never written after load.
-    // ML-KEM's and ML-DSA's, which use the same names for other values.
-    _tables: [BTreeMap<String, Box<[f64]>>; 2],
+    // ML-KEM's and ML-DSA's, which use the same names for other values,
+    // each in both precisions.
+    _tables: Tables,
+}
+
+type Rows<T> = BTreeMap<String, Box<[T]>>;
+
+thread_local! {
+    /// Each thread's scratch for single-precision calls.
+    static SINGLES: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Every table row, binary64 and single precision, ML-KEM's then ML-DSA's.
+struct Tables {
+    f64: [Rows<f64>; 2],
+    f32: [Rows<f32>; 2],
+}
+
+impl Tables {
+    fn of(&self, dsa: bool) -> (&Rows<f64>, &Rows<f32>) {
+        (&self.f64[usize::from(dsa)], &self.f32[usize::from(dsa)])
+    }
 }
 
 impl Kernels {
@@ -185,7 +279,7 @@ impl Kernels {
             let path = entry.map_err(|e| e.to_string())?.path();
             if path.extension().is_some_and(|e| e == "so") {
                 let dsa = path.file_stem().is_some_and(|s| s.to_string_lossy().starts_with("dsa_"));
-                let kernel = Kernel::load(&path, &tables[usize::from(dsa)])?;
+                let kernel = Kernel::load(&path, tables.of(dsa))?;
                 kernels.insert(kernel.name.clone(), kernel);
             }
         }
@@ -199,18 +293,22 @@ impl Kernels {
         for linked in LINKED {
             let dsa = linked.name.starts_with("dsa_");
             let kernel =
-                Kernel::bind(linked.name.to_string(), linked.exec, linked.metadata, linked.zeroize, &tables[usize::from(dsa)])?;
+                Kernel::bind(linked.name.to_string(), linked.exec, linked.metadata, linked.zeroize, tables.of(dsa))?;
             kernels.insert(kernel.name.clone(), kernel);
         }
         Ok(Kernels { kernels, _tables: tables })
     }
 
-    /// ML-KEM's tables, then ML-DSA's.
-    fn tables() -> [BTreeMap<String, Box<[f64]>>; 2] {
-        let boxed = |rows: BTreeMap<String, Vec<f64>>| -> BTreeMap<String, Box<[f64]>> {
-            rows.into_iter().map(|(name, row)| (name, row.into_boxed_slice())).collect()
+    /// ML-KEM's tables, then ML-DSA's, in both precisions.
+    fn tables() -> Tables {
+        let boxed = |rows: &BTreeMap<String, Vec<f64>>| -> Rows<f64> {
+            rows.iter().map(|(name, row)| (name.clone(), row.clone().into_boxed_slice())).collect()
         };
-        [boxed(tables::rows()), boxed(tables::dsa_rows())]
+        let single = |rows: &BTreeMap<String, Vec<f64>>| -> Rows<f32> {
+            rows.iter().map(|(name, row)| (name.clone(), row.iter().map(|&v| v as f32).collect())).collect()
+        };
+        let (kem, dsa) = (tables::rows(), tables::dsa_rows());
+        Tables { f64: [boxed(&kem), boxed(&dsa)], f32: [single(&kem), single(&dsa)] }
     }
 
     pub fn get(&self, name: &str) -> &Kernel {

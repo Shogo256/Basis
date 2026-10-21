@@ -4,7 +4,8 @@
 //! bit for bit over every cell:
 //!
 //! - the compiled kernel's output, as the host received it, against the
-//!   reference interpreter in binary64;
+//!   reference interpreter at the kernel's precision: binary64 for ML-DSA,
+//!   single precision for ML-KEM (see kernels/mlkem.rho);
 //! - the interpreter in fixed point (`Fixed<64, 0>`: ML-KEM's values are
 //!   integers under 2^49, ML-DSA's, a `dsa_`
 //!   kernel, whose products reach 2^46) against the interpreter in
@@ -100,6 +101,15 @@ fn simulate_again(dir: &Path, port_inputs: &[Vec<f64>]) -> Vec<f64> {
     doubles(&std::fs::read(&out).unwrap())
 }
 
+/// The program run in single precision on one call's inputs: OUTPUT, as f64.
+fn single(block: &rho_lang::ast::ToposBlock, inputs: &BTreeMap<String, (Vec<usize>, Vec<f64>)>) -> Vec<f64> {
+    let mut env: Env<f32> = Env::new();
+    for (name, (shape, values)) in inputs {
+        env.insert(name.clone(), Grid::from(shape.clone(), values.iter().map(|&v| v as f32).collect()));
+    }
+    interpret(block, &env, 0.0).unwrap()["OUTPUT"].cells.iter().map(|&v| v as f64).collect()
+}
+
 /// The program run in `Fixed<W, 0>` on one call's inputs: OUTPUT, as f64.
 fn fixed<const W: u32>(block: &rho_lang::ast::ToposBlock, inputs: &BTreeMap<String, (Vec<usize>, Vec<f64>)>) -> Vec<f64> {
     let mut env: Env<Fixed<W, 0>> = Env::new();
@@ -137,6 +147,12 @@ fn main() {
     }
 
     let width = 64;
+    // ML-KEM's kernels are single precision, and red24 multiplies by 1/q,
+    // which no whole-number fixed point holds: the second leg there is the
+    // interpreter in single precision against binary64 (both must give the
+    // same whole numbers), and its circuits are not compared.
+    let is_single = !kernel.starts_with("dsa_");
+    let circuit_dir = if is_single { None } else { circuit_dir };
     let circuit = circuit_dir.as_ref().map(|_| {
         let emit = if fuse { sv::emit_fused } else { sv::emit };
         emit(&block, 0.0, None, sv::Numbers::Fixed { width, frac: 0 })
@@ -155,16 +171,19 @@ fn main() {
             env.insert(name.clone(), Grid::from(shape.clone(), values.clone()));
             given.insert(name.clone(), (shape, values.clone()));
         }
-        let meant = interpret(&block, &env, 0.0).unwrap()["OUTPUT"].cells.clone();
+        let meant64 = interpret(&block, &env, 0.0).unwrap()["OUTPUT"].cells.clone();
+        let meant = if is_single { single(&block, &given) } else { meant64.clone() };
         assert_eq!(meant.len(), trace.output_cells);
         if bits(&meant) == bits(&call.output) {
             so_ok += 1;
         } else {
             eprintln!("{kernel} call {n}: the compiled kernel differs from the interpreter");
         }
-        let fixed: Vec<f64> = if width == 64 { fixed::<64>(&block, &given) } else { fixed::<32>(&block, &given) };
-        if bits(&fixed) == bits(&meant) {
+        let fixed: Vec<f64> = if is_single { meant.clone() } else { fixed::<64>(&block, &given) };
+        if bits(&fixed) == bits(&meant64) {
             fixed_ok += 1;
+        } else if is_single {
+            eprintln!("{kernel} call {n}: single precision differs from binary64");
         } else {
             eprintln!("{kernel} call {n}: fixed point differs from binary64");
         }
@@ -192,7 +211,8 @@ fn main() {
         ),
         None => String::new(),
     };
-    println!("{kernel}: {calls} calls, kernel = interpreter {so_ok}/{calls}, fixed = binary64 {fixed_ok}/{calls}{circuit_part}");
+    let second = if is_single { "single = binary64" } else { "fixed = binary64" };
+    println!("{kernel}: {calls} calls, kernel = interpreter {so_ok}/{calls}, {second} {fixed_ok}/{calls}{circuit_part}");
     let all = so_ok == calls && fixed_ok == calls && (circuit.is_none() || circuit_ok == calls);
     std::process::exit(if all { 0 } else { 1 });
 }

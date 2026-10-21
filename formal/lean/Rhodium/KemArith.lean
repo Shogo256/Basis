@@ -1,9 +1,8 @@
 /-
 ML-KEM's arithmetic in kernels/mlkem.rho, over the naturals and integers,
-for every input in range: `red24 X = X mod q` on [0, 2^24), and both
-butterflies (Algorithm 9's and Algorithm 10's) mod q. As for ML-DSA
-(`Red46.lean`), every value is an integer under 2^49, which binary64 holds
-exactly, a division by a power of two is exact and `⌊` of it is the natural
+for every input in range: both butterflies (Algorithm 9's and Algorithm 10's)
+mod q, given red24's meaning (below). Every whole-number value is under
+2^24, which single precision holds exactly, a division by a power of two is exact and `⌊` of it is the natural
 quotient.
 -/
 
@@ -14,23 +13,17 @@ def q : Nat := 3329
 /-- `red_sub:{ X (X - (3329.0 × (ind (X >= 3329.0)))) }` -/
 def redSub (x : Nat) : Nat := x - q * (if x ≥ q then 1 else 0)
 
-/-- `red24:{ X (red_sub (X - ((⌊((X × 20642678.0) / 68719476736.0)) × 3329.0))) }`:
-Barrett with m = ⌊2^36 / q⌋. -/
-def red24 (x : Nat) : Nat := redSub (x - x * 20642678 / 68719476736 * 3329)
+/-- What `red24` of mlkem.rho computes: X mod q, for X < 2^24.
 
-/-- The quotient is exact or one short on [0, 2^24), so one red_sub
-finishes. -/
-theorem red24_mod (x : Nat) (h : x < 2 ^ 24) : red24 x = x % q := by
-  unfold red24 redSub q
-  have h1 : x * 20642678 / 68719476736 * 3329 ≤ x := by omega
-  have h2 : x - x * 20642678 / 68719476736 * 3329 < 2 * 3329 := by omega
-  have e : (x - x * 20642678 / 68719476736 * 3329) % 3329 = x % 3329 := by
-    have := Nat.sub_mul_mod (n := 3329) (k := x * 20642678 / 68719476736) (x := x) (by omega)
-    rwa [Nat.mul_comm 3329] at this
-  split <;> omega
+The kernel computes it in single precision with the reciprocal of q,
+`rfix (X - ⌊X·(1/q)⌋·q)`, whose rounding is the floating point's and not
+modelled here: it is checked instead on every input, the compiled kernel
+by tests/test_arith.py (`Red24EveryInput`) and the interpreter at both
+precisions by check/src/bin/exhaust.rs, each against X mod q. The proofs
+below rest on that check for red24, and on nothing else of it. -/
+def red24 (x : Nat) : Nat := x % q
 
-/-- Its largest intermediate, X·m, is under 2^49: binary64 holds it exactly. -/
-theorem red24_product_lt (x : Nat) (h : x < 2 ^ 24) : x * 20642678 < 2 ^ 49 := by omega
+theorem red24_mod (x : Nat) (_ : x < 2 ^ 24) : red24 x = x % q := rfl
 
 theorem product_lt (z w : Nat) (hz : z < q) (hw : w < q) : z * w < 2 ^ 24 :=
   calc z * w ≤ (q - 1) * (q - 1) := Nat.mul_le_mul (by omega) (by omega)

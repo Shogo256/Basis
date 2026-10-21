@@ -104,6 +104,21 @@ class Kernels(unittest.TestCase):
                 self.assertTrue(same(got, [ref.decompress(d, y) for y in ys]), (d, rows, lo))
 
 
+class Red24EveryInput(unittest.TestCase):
+    """red24 multiplies by 1/q in single precision, so its rounding is part
+    of what it computes: the compiled kernel, as the host calls it, is run
+    on every X < 2^24 and each cell compared with X mod q."""
+
+    def test_the_compiled_kernel_on_every_input(self):
+        from rhodium import kernels as base
+        text = base.DEFINITIONS.read_text(encoding="utf-8") + "{\n    X:◯ □ 4096 4096\n    (red24 X) → =\n}\n"
+        k = base.Kernel("red24_every_input", text=text, extra=("--f32",))
+        self.assertEqual(k.dtype, np.float32)
+        x = np.arange(1 << 24, dtype=np.int64)
+        out = k(X=x.astype(np.float32)).reshape(-1)
+        self.assertTrue(np.array_equal(out.astype(np.int64), x % Q))
+
+
 class Algebra(unittest.TestCase):
     """What the transform is for, checked on the ρ kernels alone."""
 

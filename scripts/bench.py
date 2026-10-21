@@ -28,10 +28,10 @@ def kernel_us(name, rng, batches=20, per=200):
     keep = []
     for space, (slot, cells) in k.inputs.items():
         top = 2 if space == "Y" else Q
-        buf = rng.integers(0, top, cells).astype(np.float64)
+        buf = rng.integers(0, top, cells).astype(k.dtype)
         keep.append(buf)
         k._table[slot] = buf.ctypes.data
-    out = np.empty(k.output_shape)
+    out = np.empty(k.output_shape, dtype=k.dtype)
     k._table[k._out] = out.ctypes.data
     run = k.lib.rho_kernel_exec_spaces
     table = k._table

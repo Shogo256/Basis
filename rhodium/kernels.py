@@ -29,6 +29,9 @@ BUILD = pathlib.Path(os.environ.get("RHODIUM_BUILD", ROOT / "build"))
 # The flags every kernel is compiled with. One thread: a sweep is at most
 # 4 x 4 x 256 cells, far under the grain at which splitting pays.
 RHOC_FLAGS = ["--threads", "1"]
+# ML-KEM's kernels are single precision (see kernels/mlkem.rho); a kernel
+# of another family, given by its text, is binary64.
+F32_FLAGS = ["--f32"]
 
 
 def rhoc():
@@ -185,9 +188,10 @@ def build(name, extra=(), text=None):
     a change makes a new file and dlopen never returns a stale one. `text`
     is the source of a kernel of another family (dsa_kernels.py); by
     default it is this module's."""
-    if text is None:
+    own = text is None
+    if own:
         text = source(name)
-    flags = RHOC_FLAGS + list(extra)
+    flags = RHOC_FLAGS + (F32_FLAGS if own else []) + list(extra)
     key = hashlib.sha256("\0".join([text, " ".join(flags), _stamp()]).encode()).hexdigest()[:16]
     BUILD.mkdir(parents=True, exist_ok=True)
     rho = BUILD / f"{name}.rho"
@@ -205,15 +209,18 @@ class Kernel:
     """One compiled kernel. Call it with its data inputs by name; the tables
     are bound once, here. Returns OUTPUT, shaped."""
 
-    def __init__(self, name, text=None, rows=None):
+    def __init__(self, name, text=None, rows=None, extra=()):
         self.name = name
-        self.rho, self.so = build(name, text=text)
+        self.rho, self.so = build(name, extra, text=text)
         rows = ROWS if rows is None else rows
         self.lib = ctypes.CDLL(str(self.so))
         self.lib.rho_kernel_metadata.restype = ctypes.c_char_p
         self.lib.rho_kernel_exec_spaces.argtypes = [ctypes.c_void_p]
         self.lib.rho_kernel_exec_spaces.restype = None
         meta = json.loads(self.lib.rho_kernel_metadata())
+        # The kernel's precision: its buffers are of that type; what a call
+        # returns is binary64 either way, every value a whole number.
+        self.dtype = np.float32 if meta["precision"] == "f32" else np.float64
         self.spaces = [(s["name"], tuple(s["shape"]), s["role"]) for s in meta["spaces"]]
         self.output_shape = next(shape for n, shape, _ in self.spaces if n == "OUTPUT")
         # The pointer table is made once: tables bound, intermediates left
@@ -225,7 +232,7 @@ class Kernel:
             if name == "OUTPUT":
                 self._out = i
             elif role == "input" and name in rows:
-                buf = np.ascontiguousarray(rows[name], dtype=np.float64)
+                buf = np.ascontiguousarray(rows[name], dtype=self.dtype)
                 self._tables.append(buf)
                 self._table[i] = buf.ctypes.data
             elif role == "input":
@@ -234,15 +241,15 @@ class Kernel:
     def __call__(self, **given):
         keep = []
         for name, (i, cells) in self.inputs.items():
-            buf = np.ascontiguousarray(given[name], dtype=np.float64)
+            buf = np.ascontiguousarray(given[name], dtype=self.dtype)
             if buf.size != cells:
                 raise ValueError(f"{self.name}: {name} has {buf.size} cells, the kernel wants {cells}")
             keep.append(buf)
             self._table[i] = buf.ctypes.data
-        out = np.empty(self.output_shape)
+        out = np.empty(self.output_shape, dtype=self.dtype)
         self._table[self._out] = out.ctypes.data
         self.lib.rho_kernel_exec_spaces(self._table)
-        return out
+        return out.astype(np.float64)
 
     def zeroize(self):
         """rho_kernel_zeroize: overwrite the scratch the kernel keeps and the

@@ -105,7 +105,9 @@ scripts/layer3.sh --no-circuit
 Circuits and side channels are designed outside Rhodium (see Scope, below);
 their checks are kept and still run, but are no longer part of these:
 `scripts/layer3.sh` without `--no-circuit`, `python3 formal/prove.py`
-(`--dsa`), `python3 ct/audit.py`, `ct/dudect.py`, `ct/host_audit.py`.
+(`--dsa`), `python3 ct/audit.py`, `ct/dudect.py`, `ct/host_audit.py`. The
+circuit and dudect harnesses take binary64 kernels and were not carried
+over to ML-KEM's single-precision ones.
 
 ```bash
 cd host && cargo test --release && target/release/bench && target/release/dudect
@@ -143,14 +145,15 @@ same message and the implicit-rejection key of a tampered ciphertext (8 cases
 per parameter set).
 
 **Layer 3, the three targets.** The 180 ACVP cases make 1,872 kernel calls
-over the 33 kernels. On every one, the compiled kernel equals ρ's reference
-interpreter, the interpreter in 64-bit fixed point equals it in binary64, the
-circuit at `--fixed 64.0` (Verilator) equals the fixed-point interpreter, as
-written and fused (`--fuse`), and the jitted JAX module equals the kernel —
-bit for bit, every call of every kernel (`scripts/layer3.sh`, 35 min with
-ML-DSA's, every circuit built by Verilator). Until `red24` became one
-Barrett reduction (see Speed) every value was under 2^29 and this was done at
-32 bits.
+over the 33 kernels. On every one, the compiled single-precision kernel
+equals ρ's reference interpreter in single precision, that equals the
+interpreter in binary64 (the same whole numbers), and the jitted JAX module
+equals the kernel — bit for bit, every call of every kernel (`scripts/layer3.sh
+--no-circuit`, with ML-DSA's, 4 min). Before the kernels were single
+precision (see Speed), the second leg was the interpreter in 64-bit fixed
+point (32-bit while every value was under 2^29), and the circuits at that
+width, as written and fused, equalled it on every call too; red24's
+reciprocal is no whole number, so neither applies now.
 
 **Layer 4, the circuits proved.** sby with bitwuzla, every input in range at
 once, on the RTL and on the netlist Yosys synthesises:
@@ -163,9 +166,14 @@ once, on the RTL and on the netlist Yosys synthesises:
 | `isum`, `ipick` | f + f', f - f' mod q; the choice (Algorithm 10) | PASS, 1 s, 1 s | PASS, 4 s, 2 s |
 | `bsum` | a0·b0 + a1·b1·γ, a0·b1 + a1·b0 from their reduced terms | PASS, 1 s | PASS, 4 s |
 
-The circuits are 64 bits wide (`--fixed 64.0`). `red24` as two folds and a
-Barrett, at 32 bits, took 9 min 36 s on the RTL and 23 min on the netlist;
-as one Barrett at 64 bits it takes 132 s and 147 s.
+These are a record (see Scope), and the `red24` row is of a red24 since
+replaced: one Barrett with m = ⌊2^36 / q⌋, at 64 bits (as two folds and a
+Barrett, at 32 bits, it took 9 min 36 s on the RTL and 23 min on the
+netlist). The `red24` the kernels use now multiplies by 1/q in single
+precision, which no whole-number circuit holds; it is checked on every one
+of its 2^24 inputs instead, through the compiled kernel
+(`tests/test_arith.py`) and the interpreter at both precisions
+(`check/src/bin/exhaust.rs`).
 
 Every red24 in the kernels reduces a product of two values under q, so under
 q^2 < 2^24; the parts compose into `butterfly`, `ibutterfly` and `bmul`.
@@ -248,19 +256,19 @@ given; now 222 KB). A test runs ACVP cases on eight threads at once.
 
 | What | Measured | §10 design value |
 |---|---|---|
-| `ntt_k3`, one thread, at the C ABI | 17.5 us (best of 20 x 200; 31.7, then 23.8, before the two changes below) | start under 50 us, aim for 20 us |
-| `intt_k3` / `matvec_k3` / `inner_k3` / `basemul_k3` | 16.8 / 26.9 / 8.4 / 5.1 us (29.8 / 76.9 / 25.0 / 11.2 at first) | — |
+| `ntt_k3`, one thread, at the C ABI | 10.2 us (best of 20 x 200; 31.7, 23.8, then 17.5, before the three changes below) | start under 50 us, aim for 20 us |
+| `intt_k3` / `matvec_k3` / `inner_k3` / `basemul_k3` | 9.8 / 24.8 / 7.5 / 3.0 us (29.8 / 76.9 / 25.0 / 11.2 at first) | — |
 | `compress_d10_k3` / `decompress_d10_k3` | 0.9 / 0.6 us | — |
 | ML-KEM-768 Encaps, Python host | 0.93 ms best, 1.02 ms median of 300 | under 1 ms |
 | ML-KEM-768 KeyGen / Decaps | 0.67 / 1.07 ms best (0.72 / 1.17 median) | — |
 | ML-KEM-512 KeyGen / Encaps / Decaps | 0.44 / 0.67 / 0.80 ms best | — |
 | ML-KEM-1024 KeyGen / Encaps / Decaps | 0.90 / 1.18 / 1.35 ms best | — |
-| ML-KEM-768 Encaps, Rust host | 147 us best (a run's best: 147–161 us; 254, then 218, before) | under 1 ms |
-| ML-KEM-768 KeyGen / Decaps, Rust host | 117 / 194 us best | — |
-| ML-KEM-512 KeyGen / Encaps / Decaps, Rust host | 70 / 94 / 128 us best | — |
-| ML-KEM-1024 KeyGen / Encaps / Decaps, Rust host | 171 / 206 / 262 us best | — |
-| Encaps-768, Rust host, 1 / 2 / 4 / 8 threads | 6,332 / 12,266 / 18,887 / 23,795 calls/s | — |
-| OpenSSL 3.5.5, ML-KEM-768 KeyGen / Encaps / Decaps | 58 / 35 / 58 us | — |
+| ML-KEM-768 Encaps, Rust host | 159–168 us best (see below; 254, 218, then 147 in earlier sessions) | under 1 ms |
+| ML-KEM-768 KeyGen / Decaps, Rust host | 118 / 202 us best | — |
+| ML-KEM-512 KeyGen / Encaps / Decaps, Rust host | 69 / 104 / 136 us best | — |
+| ML-KEM-1024 KeyGen / Encaps / Decaps, Rust host | 169 / 217 / 277 us best | — |
+| Encaps-768, Rust host, 1 / 2 / 4 / 8 threads | 5,807 / 10,908 / 17,541 / 21,092 calls/s | — |
+| OpenSSL 3.5.5, ML-KEM-768 KeyGen / Encaps / Decaps | 57 / 35 / 57 us | — |
 
 `ntt_k3` meets the aim, by two changes. Of its 14 sweeps (`rhoc
 build/ntt_k3.rho --explain` lists them), the seven that read a partner by
@@ -273,14 +281,29 @@ as well (7 sweeps for 14) did not help: the time is the arithmetic, not the
 memory. So `red24` became one Barrett reduction with m = ⌊2^36 / q⌋ (exact
 or one short for every product under 2^24) where it was two folds by 2^16
 and a Barrett on what was left, a third of the operations: 23.8 to 17.5 us,
-the matrix-vector product 68 to 27. Its product reaches 2^48.4, so ML-KEM's
-values are no longer all under 2^29 and its circuits are 64 bits wide, as
-ML-DSA's are (see the circuits below); binary64 still holds every value
-exactly. The first kernels took 64 us at the ABI
+the matrix-vector product 68 to 27. Then the kernels became single
+precision, eight lanes to a vector step where binary64 has four: every
+whole-number value of ML-KEM is under q^2 < 2^24, which single precision
+holds exactly, and red24 multiplies by the reciprocal of q, ⌊X·(1/q)⌋
+being the quotient or one off either way, then adds or subtracts q once
+(`rfix`). On battery, alongside, ntt_k3 went from 27.5 to 17.0 us. ML-DSA's
+products reach 2^46 and stay binary64. The first kernels took 64 us at the ABI
 (137 sweeps); writing the reductions so that they fuse, passing the table
 rows as inputs, and ρ's vector path for a row stretched over rows brought it
 to 31.7. The first host took 5.2 ms per Encaps, mostly in a key check done
 on Python bit lists and in sampling the matrix one entry at a time.
+
+The single-precision kernels take two fifths less time than the binary64
+ones (`ntt_k3` 17.5 to 10.2 us), but the matrix-vector product, whose time
+is its many products' sums, barely moves (26.9 to 24.8), and the host does
+more than half of the work: in alternated runs of the two hosts, the same
+session and conditions, single precision makes Encaps-768 5 % faster (A,
+binary64: 168–176 us; B, single: 159–168) and KeyGen and Decaps 10 % (136–
+139 against 122–129; 224–230 against 202–207). The machine ran slower that
+session than in the one that measured 147 us for Encaps: numbers from
+different sessions are not to be compared closely. A single-precision
+kernel's inputs and OUTPUT are converted from and to the host's binary64 in
+a per-thread scratch wiped after each call.
 
 The Rust host's numbers are the best of four runs of
 `host/target/release/bench` (20 x 200 calls each), on the charger, with
@@ -427,18 +450,18 @@ secret ρ', whose rejected bytes are discarded) and of SampleInBall (c̃). A
 timing test of Sign as a whole is therefore not one of fixed against random
 secrets, and was not run.
 
-**Speed** (`host/target/release/bench`, best of four runs, on the charger
-and with the vector gather, as for ML-KEM above; OpenSSL 3.5.5 measured
-alongside, the better of two `openssl speed` runs):
+**Speed** (`host/target/release/bench`, best of four runs, on the charger,
+with `barrett39`; OpenSSL 3.5.5 measured alongside, the better of two
+`openssl speed` runs):
 
 | | KeyGen | Sign (best; the runs' medians) | Verify |
 |---|---|---|---|
-| ML-DSA-44, Rust host | 176 us | 860; 1,198–1,428 us | 217 us |
-| ML-DSA-65, Rust host | 294 us | 1,398; 1,870–2,389 us | 344 us |
-| ML-DSA-87, Rust host | 504 us | 1,995; 2,595–2,765 us | 560 us |
-| ML-DSA-44 / -65 / -87, OpenSSL | 131 / 227 / 331 us | 729 / 1,182 / 1,412 us | 145 / 225 / 350 us |
+| ML-DSA-44, Rust host | 163 us | 744; 960–1,266 us | 193 us |
+| ML-DSA-65, Rust host | 270 us | 1,345; 1,711–2,146 us | 321 us |
+| ML-DSA-87, Rust host | 429 us | 1,451; 2,104–2,353 us | 507 us |
+| ML-DSA-44 / -65 / -87, OpenSSL | 142 / 241 / 347 us | 775 / 1,245 / 1,395 us | 154 / 236 / 369 us |
 
-1.2 to 1.6 times OpenSSL's, where ML-KEM is four. That ML-DSA's time went
+That ML-DSA's time went
 mostly to SHAKE, as this said, was a guess, and wrong: timed inside the
 host (a counter around every kernel call), the kernels are 63–69 % of Sign
 and 32–42 % of KeyGen, SHAKE and the host's own work the rest. `red46`
@@ -447,8 +470,8 @@ was most of the kernels' arithmetic; as one fold and a Barrett step
 Sign 10–18 % less (two runs of each, alternated, the same conditions:
 ML-DSA-44 1,528 and 1,548 us to 1,296 and 1,233; -65 2,512 and 2,392 to
 2,208 and 2,089; -87 2,839 and 2,704 to 2,555 and 2,527, in the
-instrumented build). The table above is from before that change; the
-charger was off when it was to be measured again. (On battery, at
+instrumented build). With it, Sign is level with OpenSSL's (0.96–1.08
+times), KeyGen and Verify 1.1–1.4 times. (On battery, at
 the `powersave` governor's 0.8 GHz and before the gather, the Rust host took
 1.3 to 1.8 times OpenSSL's, which ran alongside it.)
 
@@ -466,12 +489,14 @@ alone (Lean 4.30, no Mathlib; Rocq 9.1, no standard library). The theorems:
 - **The kernels' inverse NTT is Algorithm 42** (`rhoIntt_eq_alg42`): the
   eight layers of `ibutterfly` and the scaling by 256^-1 = 8347681, likewise.
 - **ML-KEM's are Algorithms 9 and 10 of FIPS 203** (`Kem.rhoNtt_eq_alg9`,
-  `Kem.rhoIntt_eq_alg10`): seven layers each way with `red24` (one Barrett
-  reduction, its product under 2^49), and the scaling by 128^-1 = 3303, for every polynomial with
-  coefficients in [0, 3329). ML-KEM's seven layers are ML-DSA's first seven,
-  and its inverse layers ML-DSA's last seven, tables and indices alike, so
-  the structure proved for ML-DSA serves; `KemArith.lean` proves `red24 X =
-  X mod q` on [0, 2^24) and both butterflies.
+  `Kem.rhoIntt_eq_alg10`): seven layers each way, and the scaling by 128^-1
+  = 3303, for every polynomial with coefficients in [0, 3329), of the
+  transcribed butterflies with `red24` taken as what it computes, X mod q.
+  That red24 does is not proved but checked on every one of its 2^24 inputs
+  (it rounds in single precision; see Speed). ML-KEM's seven layers are
+  ML-DSA's first seven, and its inverse layers ML-DSA's last seven, tables
+  and indices alike, so the structure proved for ML-DSA serves;
+  `KemArith.lean` proves both butterflies.
 
 - **Every kernel that works cell by cell is its algorithm** (`DsaPoint.lean`,
   `KemPoint.lean`), for every input in range: ML-DSA's pointwise and
@@ -493,8 +518,9 @@ equal to the one the proofs were made on, on the inputs the kernels give
 it. The theorems are stated again of the generated definitions
 (`Dsa.srcNtt_eq_alg41`, `Dsa.srcIntt_eq_alg42`, `Dsa.source_decompose`,
 `Dsa.source_power2round`, `Dsa.source_makehint`, `Dsa.source_usehint`,
-`Dsa.source_centred`, `Kem.srcNtt_eq_alg9`, `Kem.srcIntt_eq_alg10`,
-`Kem.source_basemul`). The kernels' programs, which `rhodium/kernels.py`
+`Dsa.source_centred`; ML-KEM's red24 is not generated, its reciprocal
+being no whole number, nor what calls it, so ML-KEM's transforms and
+base-case product are proved of their transcriptions). The kernels' programs, which `rhodium/kernels.py`
 and `dsa_kernels.py` wrap around those functions, are generated too
 (`--lean-program-only`; `Gen/MlkemKernels.lean`, `Gen/MldsaKernels.lean`):
 the 51 that work cell by cell, from compression to the hints and the
