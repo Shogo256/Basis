@@ -11,8 +11,11 @@ def «red_sub» («X» : Int) : Int :=
 def «fold23» («X» : Int) : Int :=
   (((«X» / (8388608 : Int)) * (8191 : Int)) + («X» - ((«X» / (8388608 : Int)) * (8388608 : Int))))
 
+def «barrett39» («Y» : Int) : Int :=
+  («red_sub» («Y» - (((«Y» * (65600 : Int)) / (549755813888 : Int)) * (8380417 : Int))))
+
 def «red46» («X» : Int) : Int :=
-  («red_sub» («fold23» («fold23» («fold23» «X»))))
+  («barrett39» («fold23» «X»))
 
 def «red27» («X» : Int) : Int :=
   («red_sub» («fold23» «X»))
@@ -23,7 +26,7 @@ def «combine» («F» : Int) («FP» : Int) («T» : Int) («U» : Int) : Int :
 def «butterfly» («F» : Int) («FP» : Int) («Z» : Int) («U» : Int) : Int :=
   («combine» «F» «FP» («red46» («Z» * (((if «U» > (0 : Int) then (1 : Int) else 0) * «F») + ((if «U» < (1 : Int) then (1 : Int) else 0) * «FP»)))) «U»)
 
--- `layer` (line 52) is not emitted: `⌷`.
+-- `layer` (line 58) is not emitted: `⌷`.
 
 def «isum» («F» : Int) («FP» : Int) («U» : Int) : Int :=
   («red_sub» (((if «U» < (1 : Int) then (1 : Int) else 0) * («F» + «FP»)) + ((if «U» > (0 : Int) then (1 : Int) else 0) * ((«F» - «FP») + (8380417 : Int)))))
@@ -35,7 +38,7 @@ def «ibutterfly» («F» : Int) («FP» : Int) («Z» : Int) («U» : Int) : In
   let «R» := («isum» «F» «FP» «U»)
   («ipick» «R» («red46» («Z» * «R»)) «U»)
 
--- `ilayer` (line 72) is not emitted: `⌷`.
+-- `ilayer` (line 78) is not emitted: `⌷`.
 
 def «p2r_high» («R» : Int) : Int :=
   ((«R» + (4095 : Int)) / (8192 : Int))

@@ -126,10 +126,12 @@ def _usehint(g2):
 
 DSA_CASES = {
     # 2^23 - 8191 = q, so a fold is X less ⌊X / 2^23⌋ q exactly: congruent,
-    # and (from that) under 2^36 for X < 2^46, under 2^27 for X < 2^36 + 2^23,
-    # under 2q for X < 2^27. With red_sub this is red46 in parts; red46
-    # whole, X mod q over all of [0, 2^46), did not finish in 30 min.
+    # and (from that) under 2^36 + 2^23 for X < 2^46, under 2q for X < 2^27.
+    # red46 is barrett39 of a fold, so fold23 and barrett39 are red46 in
+    # parts; red46 whole, X mod q over all of [0, 2^46), did not finish in
+    # 30 min (three folds) nor in 28 (one fold and a Barrett).
     "fold23": (["X"], ["X >= 0", "X < 64'sd70368744177664"], f"X - (X / 64'sd8388608) * {DQ}"),
+    "barrett39": (["Y"], ["Y >= 0", "Y < 64'sd68727865344"], f"Y % {DQ}"),
     "red46": (["X"], ["X >= 0", "X < 64'sd70368744177664"], f"X % {DQ}"),
     "red27": (["X"], ["X >= 0", "X < 64'sd134217728"], f"X % {DQ}"),
     "red_sub": (["X"], ["X >= 0", f"X < 2 * {DQ}"], f"X % {DQ}"),
@@ -152,7 +154,7 @@ DSA_CASES = {
 }
 
 # red46 whole is named explicitly, as butterfly is for ML-KEM: fold23 and
-# red_sub cover it.
+# barrett39 cover it.
 DSA_PARTS = [name for name in DSA_CASES if name != "red46"]
 
 # Set by --dsa: which functions, from which file, at which width.

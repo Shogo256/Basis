@@ -8,9 +8,9 @@
  * integer mode, since a product of two coefficients is under q^2 < 2^46 and
  * a Barrett reduction of it passes 2^53. None is taken here. q = 2^23 -
  * 2^13 + 1, so 2^23 = 8191 (mod q): folding the bits above 2^23 down,
- * times 8191, keeps the residue and shrinks the value, and three folds take
- * any X < 2^46 under 2q with no intermediate above 2^46. Every value below
- * is an integer under 2^53, so binary64 holds it exactly (bounds per line).
+ * times 8191, keeps the residue and shrinks the value, after which a
+ * Barrett reduction stays under 2^53. Every value below is an integer under
+ * 2^53, so binary64 holds it exactly (bounds per line).
  *
  * Every comparison is of integers against an integer. In fixed point with
  * no fraction bits, as the circuit and the fixed-point interpreter compute
@@ -32,8 +32,14 @@ red_sub:{ X (X - (8380417.0 × (ind (X >= 8380417.0)))) }
    2^23 + 16 x 8191 < 2q. Largest intermediate: X itself. */
 fold23:{ X (((⌊(X / 8388608.0)) × 8191.0) + (X - ((⌊(X / 8388608.0)) × 8388608.0))) }
 
-/* [0, 2^46) → [0, q): under 2^36 + 2^23, under 2^27, under 2q, then q. */
-red46:{ X (red_sub (fold23 (fold23 (fold23 X)))) }
+/* [0, 2^36 + 2^23) → [0, q): Barrett with m = ⌊2^39 / q⌋ = 65600, whose
+   quotient ⌊Y·m / 2^39⌋ is exact or one short for every such Y (the error is
+   under 0.007), so one red_sub finishes. Largest intermediate Y·m < 2^52.1. */
+barrett39:{ Y (red_sub (Y - ((⌊((Y × 65600.0) / 549755813888.0)) × 8380417.0))) }
+
+/* [0, 2^46) → [0, q): one fold takes X under 2^36 + 2^23, then Barrett. It
+   replaced three folds and a red_sub, a third more operations. */
+red46:{ X (barrett39 (fold23 X)) }
 
 /* [0, 2^27) → [0, q): a sum of up to seven residues. */
 red27:{ X (red_sub (fold23 X)) }

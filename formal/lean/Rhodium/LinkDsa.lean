@@ -20,9 +20,14 @@ theorem gen_fold23 (x : Nat) : Gen.Mldsa.«fold23» (x : Int) = (fold23 x : Int)
   unfold Gen.Mldsa.«fold23» fold23
   omega
 
+theorem gen_barrett39 (y : Nat) : Gen.Mldsa.«barrett39» (y : Int) = (barrett39 y : Int) := by
+  unfold Gen.Mldsa.«barrett39» barrett39
+  rw [show (y : Int) - (y : Int) * 65600 / 549755813888 * 8380417 =
+      ((y - y * 65600 / 549755813888 * q : Nat) : Int) by unfold q; omega, gen_red_sub]
+
 theorem gen_red46 (x : Nat) : Gen.Mldsa.«red46» (x : Int) = (red46 x : Int) := by
   unfold Gen.Mldsa.«red46» red46
-  rw [gen_fold23, gen_fold23, gen_fold23, gen_red_sub]
+  rw [gen_fold23, gen_barrett39]
 
 theorem gen_red27 (x : Nat) : Gen.Mldsa.«red27» (x : Int) = (red27 x : Int) := by
   unfold Gen.Mldsa.«red27» red27

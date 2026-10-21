@@ -3,7 +3,8 @@ ML-DSA's reduction, `red46` of kernels/mldsa.rho, proved for every input
 under 2^46: what layer 4's solver did not finish in 30 minutes.
 
 Each ρ function is written here over the naturals, as the kernel computes it:
-every value is an integer under 2^46 (proved below, `fold23_le`), so binary64
+every value is an integer under 2^53 (proved below, `fold23_le`,
+`red46_product_lt`), so binary64
 holds each exactly, a division by 2^23 is exact, and `⌊` of it is the natural
 quotient; `ind (X >= q)` is 0 or 1. Lean 4 alone (no Mathlib): `omega`
 decides the linear arithmetic, quotients by constants included.
@@ -21,8 +22,12 @@ def redSub (x : Nat) : Nat := x - q * (if x ≥ q then 1 else 0)
 /-- `fold23:{ X (((⌊(X / 2^23)) × 8191.0) + (X - ((⌊(X / 2^23)) × 2^23))) }` -/
 def fold23 (x : Nat) : Nat := x / 8388608 * 8191 + (x - x / 8388608 * 8388608)
 
-/-- `red46:{ X (red_sub (fold23 (fold23 (fold23 X)))) }` -/
-def red46 (x : Nat) : Nat := redSub (fold23 (fold23 (fold23 x)))
+/-- `barrett39:{ Y (red_sub (Y - ((⌊((Y × 65600.0) / 549755813888.0)) × 8380417.0))) }`:
+Barrett on [0, 2^36 + 2^23), m = ⌊2^39 / q⌋. -/
+def barrett39 (y : Nat) : Nat := redSub (y - y * 65600 / 549755813888 * q)
+
+/-- `red46:{ X (barrett39 (fold23 X)) }`: one fold, then Barrett. -/
+def red46 (x : Nat) : Nat := barrett39 (fold23 x)
 
 /-- `red27:{ X (red_sub (fold23 X)) }` -/
 def red27 (x : Nat) : Nat := redSub (fold23 x)
@@ -51,15 +56,25 @@ theorem fold23_lt (x b : Nat) (h : x < b * 8388608) : fold23 x < 8388608 + b * 8
 theorem redSub_mod (x : Nat) (h : x < 2 * q) : redSub x = x % q := by
   unfold redSub q at *; split <;> omega
 
+/-- The quotient is exact or one short on [0, 2^36 + 2^23), so one red_sub
+finishes. -/
+theorem barrett39_mod (y : Nat) (h : y < 2 ^ 36 + 2 ^ 23) : barrett39 y = y % q := by
+  unfold barrett39 redSub q
+  have h1 : y * 65600 / 549755813888 * 8380417 ≤ y := by omega
+  have h2 : y - y * 65600 / 549755813888 * 8380417 < 2 * 8380417 := by omega
+  have e : (y - y * 65600 / 549755813888 * 8380417) % 8380417 = y % 8380417 := by
+    have := Nat.sub_mul_mod (n := 8380417) (k := y * 65600 / 549755813888) (x := y) (by omega)
+    rwa [Nat.mul_comm 8380417] at this
+  split <;> omega
+
+/-- Its largest intermediate, Y·m, is under 2^53. -/
+theorem red46_product_lt (y : Nat) (h : y < 2 ^ 36 + 2 ^ 23) : y * 65600 < 2 ^ 53 := by omega
+
 theorem red46_mod (x : Nat) (h : x < 2 ^ 46) : red46 x = x % q := by
-  have h1 : fold23 x < 2 ^ 36 := by
+  have h1 : fold23 x < 2 ^ 36 + 2 ^ 23 := by
     have := fold23_lt x (2 ^ 23) (by omega); omega
-  have h2 : fold23 (fold23 x) < 2 ^ 27 := by
-    have := fold23_lt (fold23 x) (2 ^ 13) (by omega); omega
-  have h3 : fold23 (fold23 (fold23 x)) < 2 * q := by
-    have := fold23_lt (fold23 (fold23 x)) 16 (by omega); unfold q; omega
   unfold red46
-  rw [redSub_mod _ h3, fold23_mod, fold23_mod, fold23_mod]
+  rw [barrett39_mod _ h1, fold23_mod]
 
 theorem red27_mod (x : Nat) (h : x < 2 ^ 27) : red27 x = x % q := by
   have h1 : fold23 x < 2 * q := by
