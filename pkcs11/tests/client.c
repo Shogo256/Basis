@@ -3,9 +3,11 @@
    loading the module by dlopen, as any application would: every ML-KEM
    and ML-DSA parameter set through the module's functions, with OpenSSL
    3.5 on the other side (it encapsulates to the token's public key, the
-   token decapsulates; the token signs, OpenSSL verifies).
+   token decapsulates; the token signs, OpenSSL verifies); and the
+   token's PINs and stored objects, from initialising it to finding a key
+   pair again after the module was finalised and loaded afresh.
 
-     client MODULE.so WORKDIR
+     client MODULE.so WORKDIR   (the token in $BASIS_TOKEN_DIR, empty)
 
    Prints one line per check and exits 1 if any fails. */
 #define CRYPTOKI_GNU 1
@@ -24,6 +26,20 @@ static const char *work;
 #define RV(call) ((rv = (call)) == CKR_OK)
 
 static unsigned char yes = 1, no = 0;
+
+#define SO_PIN "so-pin-1234"
+#define USER_PIN "user-pin-1"
+#define USER_PIN2 "user-pin-2"
+#define PIN(p) (unsigned char *) (p), strlen (p)
+
+static unsigned long count (ck_session_handle_t s, struct ck_attribute *t, unsigned long n, ck_object_handle_t *out)
+{
+  ck_object_handle_t found[64]; unsigned long nf = 0;
+  if (f->C_FindObjectsInit (s, t, n) != CKR_OK) return 999;
+  f->C_FindObjects (s, out ? out : found, out ? 8 : 64, &nf);
+  f->C_FindObjectsFinal (s);
+  return nf;
+}
 
 static void write_file (const char *name, const unsigned char *b, size_t n)
 {
@@ -200,8 +216,27 @@ int main (int argc, char **argv)
   struct ck_mechanism_info mi;
   CHECK (RV (f->C_GetMechanismInfo (slots[0], CKM_ML_KEM, &mi)) && (mi.flags & CKF_ENCAPSULATE) && (mi.flags & CKF_DECAPSULATE),
          "CKM_ML_KEM encapsulates and decapsulates");
+  CHECK (!(ti.flags & CKF_TOKEN_INITIALIZED) && (ti.flags & CKF_LOGIN_REQUIRED), "a new token is not initialised, and needs a login");
+  unsigned char lab[32]; memset (lab, ' ', 32); memcpy (lab, "client test", 11);
+  CHECK (RV (f->C_InitToken (slots[0], PIN (SO_PIN), lab)), "C_InitToken");
   ck_session_handle_t s;
   CHECK (RV (f->C_OpenSession (slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL, NULL, &s)), "C_OpenSession");
+  CHECK (RV (f->C_Login (s, CKU_SO, PIN (SO_PIN))) && RV (f->C_InitPIN (s, PIN (USER_PIN))) && RV (f->C_Logout (s)),
+         "the officer logs in and sets the user's PIN");
+  f->C_GetTokenInfo (slots[0], &ti);
+  CHECK ((ti.flags & CKF_TOKEN_INITIALIZED) && (ti.flags & CKF_USER_PIN_INITIALIZED) && memcmp (ti.label, lab, 32) == 0,
+         "the token is initialised, its user's PIN set, its label %.11s", ti.label);
+  {
+    unsigned long set = CKP_ML_DSA_44; struct ck_mechanism gen = { CKM_ML_DSA_KEY_PAIR_GEN, NULL, 0 };
+    struct ck_attribute pub_t[] = { { CKA_PARAMETER_SET, &set, sizeof set } }; ck_object_handle_t a, b;
+    rv = f->C_GenerateKeyPair (s, &gen, pub_t, 1, NULL, 0, &a, &b);
+    CHECK (rv == CKR_USER_NOT_LOGGED_IN, "no private key before the user logs in (rv 0x%lx)", rv);
+  }
+  rv = f->C_Login (s, CKU_USER, PIN ("not-the-pin"));
+  CHECK (rv == CKR_PIN_INCORRECT, "a wrong PIN is refused (rv 0x%lx)", rv);
+  struct ck_session_info si;
+  CHECK (RV (f->C_Login (s, CKU_USER, PIN (USER_PIN))) && RV (f->C_GetSessionInfo (s, &si)) && si.state == CKS_RW_USER_FUNCTIONS,
+         "the user logs in");
   unsigned char rnd[32] = { 0 };
   CHECK (RV (f->C_GenerateRandom (s, rnd, sizeof rnd)), "C_GenerateRandom");
 
@@ -217,10 +252,59 @@ int main (int argc, char **argv)
   struct ck_attribute find_t[] = { { CKA_LABEL, (void *) label, strlen (label) } };
   CHECK (RV (f->C_FindObjectsInit (s, find_t, 1)) && RV (f->C_FindObjects (s, found, 8, &nf)) && RV (f->C_FindObjectsFinal (s)) && nf == 2,
          "find the ML-KEM-768 pair by label (%lu objects)", nf);
+
+  /* A pair kept on the token, and one destroyed. */
+  unsigned long set65 = CKP_ML_DSA_65; struct ck_mechanism gen = { CKM_ML_DSA_KEY_PAIR_GEN, NULL, 0 };
+  struct ck_attribute kept_pub[] = { { CKA_PARAMETER_SET, &set65, sizeof set65 }, { CKA_TOKEN, &yes, 1 }, { CKA_LABEL, "kept", 4 } };
+  struct ck_attribute kept_priv[] = { { CKA_TOKEN, &yes, 1 }, { CKA_LABEL, "kept", 4 } };
+  struct ck_attribute gone_pub[] = { { CKA_PARAMETER_SET, &set65, sizeof set65 }, { CKA_TOKEN, &yes, 1 }, { CKA_LABEL, "gone", 4 } };
+  struct ck_attribute gone_priv[] = { { CKA_TOKEN, &yes, 1 }, { CKA_LABEL, "gone", 4 } };
+  ck_object_handle_t kp, ks, gp, gs;
+  CHECK (RV (f->C_GenerateKeyPair (s, &gen, kept_pub, 3, kept_priv, 2, &kp, &ks))
+         && RV (f->C_GenerateKeyPair (s, &gen, gone_pub, 3, gone_priv, 2, &gp, &gs)), "two ML-DSA-65 pairs on the token");
+  CHECK (RV (f->C_DestroyObject (s, gp)) && RV (f->C_DestroyObject (s, gs)), "one destroyed");
+  const char *msg = "kept for later";
+  struct ck_mechanism md = { CKM_ML_DSA, NULL, 0 };
+  unsigned char sig[3400]; unsigned long sl = sizeof sig;
+  CHECK (RV (f->C_SignInit (s, &md, ks)) && RV (f->C_Sign (s, (unsigned char *) msg, strlen (msg), sig, &sl)), "signed with the kept key");
   CHECK (RV (f->C_CloseSession (s)), "C_CloseSession");
   ck_session_handle_t s2; f->C_OpenSession (slots[0], CKF_SERIAL_SESSION, NULL, NULL, &s2);
-  f->C_FindObjectsInit (s2, NULL, 0); f->C_FindObjects (s2, found, 8, &nf); f->C_FindObjectsFinal (s2);
-  CHECK (nf == 0, "session objects are gone with their session");
+  nf = count (s2, NULL, 0, NULL);
+  CHECK (nf == 1, "session objects are gone with their session; with the user logged out, the stored public key alone is seen (%lu)", nf);
+  rv = f->C_GetAttributeValue (s2, ks, (struct ck_attribute[]) { { CKA_LABEL, NULL, 0 } }, 1);
+  CHECK (rv == CKR_OBJECT_HANDLE_INVALID, "the private key is not there to the logged-out (rv 0x%lx)", rv);
+  CHECK (RV (f->C_Finalize (NULL)), "C_Finalize");
+
+  /* The module afresh: what it knows of the token, it reads from the store. */
+  CHECK (RV (f->C_Initialize (NULL)), "C_Initialize again");
+  ck_session_handle_t s3; f->C_OpenSession (slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL, NULL, &s3);
+  struct ck_attribute kept_t[] = { { CKA_LABEL, "kept", 4 } }, gone_t[] = { { CKA_LABEL, "gone", 4 } };
+  CHECK (count (s3, kept_t, 1, NULL) == 1, "before the login, the kept public key alone");
+  CHECK (RV (f->C_Login (s3, CKU_USER, PIN (USER_PIN))), "the user logs in again");
+  CHECK (count (s3, kept_t, 1, NULL) == 2 && count (s3, gone_t, 1, NULL) == 0, "the kept pair is back, the destroyed one is not");
+  unsigned long priv_class = CKO_PRIVATE_KEY, pub_class = CKO_PUBLIC_KEY;
+  struct ck_attribute kept_priv_t[] = { { CKA_LABEL, "kept", 4 }, { CKA_CLASS, &priv_class, sizeof priv_class } };
+  struct ck_attribute kept_pub_t[] = { { CKA_LABEL, "kept", 4 }, { CKA_CLASS, &pub_class, sizeof pub_class } };
+  ck_object_handle_t h[8];
+  count (s3, kept_pub_t, 2, h); kp = h[0];
+  count (s3, kept_priv_t, 2, h); ks = h[0];
+  CHECK (RV (f->C_VerifyInit (s3, &md, kp)) && RV (f->C_Verify (s3, (unsigned char *) msg, strlen (msg), sig, sl)),
+         "the stored public key verifies what was signed before");
+  sl = sizeof sig;
+  CHECK (RV (f->C_SignInit (s3, &md, ks)) && RV (f->C_Sign (s3, (unsigned char *) "again", 5, sig, &sl))
+         && RV (f->C_VerifyInit (s3, &md, kp)) && RV (f->C_Verify (s3, (unsigned char *) "again", 5, sig, sl)),
+         "the stored private key signs again");
+  unsigned char v[8]; struct ck_attribute value_t[] = { { CKA_VALUE, v, sizeof v } };
+  rv = f->C_GetAttributeValue (s3, ks, value_t, 1);
+  CHECK (rv == CKR_ATTRIBUTE_SENSITIVE, "its value stays inside (rv 0x%lx)", rv);
+
+  /* Changing the user's PIN. */
+  CHECK (RV (f->C_SetPIN (s3, PIN (USER_PIN), PIN (USER_PIN2))) && RV (f->C_Logout (s3)), "C_SetPIN");
+  rv = f->C_Login (s3, CKU_USER, PIN (USER_PIN));
+  CHECK (rv == CKR_PIN_INCORRECT, "the old PIN no longer opens it (rv 0x%lx)", rv);
+  CHECK (RV (f->C_Login (s3, CKU_USER, PIN (USER_PIN2))) && count (s3, kept_t, 1, NULL) == 2, "the new one does, keys and all");
+  rv = f->C_InitToken (slots[0], PIN (SO_PIN), lab);
+  CHECK (rv == CKR_SESSION_EXISTS, "no C_InitToken while a session is open (rv 0x%lx)", rv);
   CHECK (RV (f->C_Finalize (NULL)), "C_Finalize");
   printf ("%d failures\n", failures);
   return failures ? 1 : 0;

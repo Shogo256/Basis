@@ -62,18 +62,18 @@ ck_rv_t own_C_GetTokenInfo (ck_slot_id_t slot_id, struct ck_token_info *info)
   if (!basis_p11_initialized ()) return CKR_CRYPTOKI_NOT_INITIALIZED;
   if (slot_id != SLOT) return CKR_SLOT_ID_INVALID;
   if (!info) return CKR_ARGUMENTS_BAD;
-  pad (info->label, 32, "Basis");
   pad (info->manufacturer_id, 32, "Basis");
   pad (info->model, 16, "soft token");
   pad (info->serial_number, 16, "0");
-  /* No PIN: the token is the process's own memory, nothing is stored. */
-  info->flags = CKF_RNG | CKF_TOKEN_INITIALIZED;
+  /* Initialised or not, the user's PIN set or not, and the label: the
+     store's (src/store.rs). */
+  info->flags = basis_p11_token_info (info->label);
   info->max_session_count = CK_EFFECTIVELY_INFINITE;
   info->session_count = CK_UNAVAILABLE_INFORMATION;
   info->max_rw_session_count = CK_EFFECTIVELY_INFINITE;
   info->rw_session_count = CK_UNAVAILABLE_INFORMATION;
-  info->max_pin_len = 0;
-  info->min_pin_len = 0;
+  info->max_pin_len = 255;
+  info->min_pin_len = 4;
   info->total_public_memory = CK_UNAVAILABLE_INFORMATION;
   info->free_public_memory = CK_UNAVAILABLE_INFORMATION;
   info->total_private_memory = CK_UNAVAILABLE_INFORMATION;

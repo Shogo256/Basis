@@ -18,19 +18,26 @@
 //!   FIPS 203 and 204 give it), `C_GetAttributeValue`, `C_FindObjects*`,
 //!   `C_DestroyObject`; `C_GenerateRandom`.
 //!
-//! Nothing is stored: a token object (`CKA_TOKEN` true) lives until
-//! `C_Finalize`, a session object until its session closes. A private
-//! key's `CKA_VALUE` is sensitive and not extractable unless the template
-//! says otherwise. No PIN: `C_Login` succeeds and changes nothing.
+//! A token object (`CKA_TOKEN` true) is stored (store.rs) and seen by
+//! every process that loads the module; a session object lives until its
+//! session closes. The token is initialised with a security officer's
+//! PIN (`C_InitToken`), the officer sets the user's (`C_InitPIN`), and a
+//! private object (a private key's default) is seen and used only while
+//! the user is logged in; a stored private or secret key is sealed under
+//! a master key that only the PINs unwrap. A private key's `CKA_VALUE` is
+//! sensitive and not extractable unless the template says otherwise.
 
 mod consts;
+pub mod store;
 
 use std::collections::BTreeMap;
 use std::ffi::{c_uchar, c_ulong, c_void};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use basis::{DsaParameterSet, MlDsa, MlKem, ParameterSet};
 use consts::*;
+use store::{MasterKey, Store, Token, Wrap};
 use zeroize::Zeroizing;
 
 type Rv = c_ulong;
@@ -138,11 +145,15 @@ struct Object {
     decapsulate: bool,
     /// The session a session object belongs to.
     session: Option<Handle>,
+    /// A token object's name in the store.
+    file: Option<String>,
 }
 
 enum Operation {
-    Sign { key: Handle, context: Vec<u8>, deterministic: bool },
-    Verify { key: Handle, context: Vec<u8> },
+    /// `parts`: the message so far, if it is given in parts (C_SignUpdate);
+    /// ML-DSA signs it whole, at C_SignFinal.
+    Sign { key: Handle, context: Vec<u8>, deterministic: bool, parts: Option<Zeroizing<Vec<u8>>> },
+    Verify { key: Handle, context: Vec<u8>, parts: Option<Vec<u8>> },
 }
 
 #[derive(Default)]
@@ -151,18 +162,157 @@ struct Session {
     operation: Option<Operation>,
 }
 
-#[derive(Default)]
 struct State {
     sessions: BTreeMap<Handle, Session>,
     objects: BTreeMap<Handle, Object>,
     next: Handle,
+    store: Store,
+    /// Who is logged in, CKU_USER or CKU_SO, for every session at once.
+    login: Option<c_ulong>,
+    /// The token's master key, while someone is logged in.
+    master: Option<MasterKey>,
 }
 
+const MIN_PIN: usize = 4;
+const MAX_PIN: usize = 255;
+
 impl State {
+    fn new() -> State {
+        State { sessions: BTreeMap::new(), objects: BTreeMap::new(), next: 0, store: Store::from_env(), login: None, master: None }
+    }
+
     fn handle(&mut self) -> Handle {
         self.next += 1;
         self.next
     }
+
+    fn user(&self) -> bool {
+        self.login == Some(CKU_USER)
+    }
+
+    /// Whether the caller may see an object now: a private one only while
+    /// the user is logged in.
+    fn visible(&self, o: &Object) -> bool {
+        !o.private || self.user()
+    }
+
+    /// A visible object, by handle.
+    fn object(&self, h: Handle) -> Option<&Object> {
+        self.objects.get(&h).filter(|o| self.visible(o))
+    }
+
+    fn token(&self) -> Result<Option<Token>, Rv> {
+        self.store.token().map_err(|_| CKR_DEVICE_ERROR)
+    }
+
+    /// Bring the stored objects in: those another process made, the sealed
+    /// ones once the user has logged in; and drop those destroyed elsewhere.
+    fn sync(&mut self) -> Result<(), Rv> {
+        let names = self.store.names().map_err(|_| CKR_DEVICE_ERROR)?;
+        self.objects.retain(|_, o| o.file.as_ref().is_none_or(|f| names.binary_search(f).is_ok()));
+        let loaded: Vec<String> = self.objects.values().filter_map(|o| o.file.clone()).collect();
+        let master = if self.user() { self.master.as_ref() } else { None };
+        let mut new = Vec::new();
+        for name in names.into_iter().filter(|n| !loaded.contains(n)) {
+            match self.store.get(&name, master) {
+                Ok(Some(body)) => {
+                    let mut o = parse_object(&body).ok_or(CKR_DEVICE_ERROR)?;
+                    o.file = Some(name);
+                    new.push(o);
+                }
+                Ok(None) => {}
+                // Removed between listing and reading, by another process.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(CKR_DEVICE_ERROR),
+            }
+        }
+        for o in new {
+            let h = self.handle();
+            self.objects.insert(h, o);
+        }
+        Ok(())
+    }
+
+    /// May this object be made now: a private one only by the logged-in
+    /// user, a token one only on an initialised token and, unless it is a
+    /// public key, only by the user, whose master key seals it.
+    fn admit(&self, o: &Object) -> Result<(), Rv> {
+        if o.private && !self.user() {
+            return Err(CKR_USER_NOT_LOGGED_IN);
+        }
+        if o.token {
+            if self.token()?.is_none() {
+                return Err(CKR_USER_PIN_NOT_INITIALIZED);
+            }
+            if o.class != CKO_PUBLIC_KEY && !self.user() {
+                return Err(CKR_USER_NOT_LOGGED_IN);
+            }
+        }
+        Ok(())
+    }
+
+    /// Add an object made by this process, storing it if it is a token one.
+    fn add(&mut self, mut o: Object) -> Result<Handle, Rv> {
+        if o.token {
+            let master = if o.class == CKO_PUBLIC_KEY { None } else { Some(self.master.as_ref().ok_or(CKR_USER_NOT_LOGGED_IN)?) };
+            o.file = Some(self.store.put(&object_body(&o), master).map_err(|_| CKR_DEVICE_ERROR)?);
+        }
+        let h = self.handle();
+        self.objects.insert(h, o);
+        Ok(h)
+    }
+
+    /// Log out: the master key and the sealed objects leave memory.
+    fn logout(&mut self) {
+        self.login = None;
+        self.master = None;
+        self.objects.retain(|_, o| !(o.file.is_some() && o.class != CKO_PUBLIC_KEY));
+    }
+}
+
+/// The attributes an object is stored with.
+const STORED: [c_ulong; 15] = [
+    CKA_CLASS, CKA_KEY_TYPE, CKA_PARAMETER_SET, CKA_VALUE, CKA_LABEL, CKA_ID, CKA_PRIVATE, CKA_SENSITIVE,
+    CKA_EXTRACTABLE, CKA_LOCAL, CKA_SIGN, CKA_VERIFY, CKA_ENCAPSULATE, CKA_DECAPSULATE, CKA_TOKEN,
+];
+
+/// An object's attributes as stored: type, length, value, in turn.
+fn object_body(o: &Object) -> Zeroizing<Vec<u8>> {
+    let mut b = Zeroizing::new(Vec::new());
+    for ty in STORED {
+        let v = match ty {
+            CKA_VALUE => Ok(o.value.to_vec()),
+            _ => attribute(o, ty),
+        };
+        if let Ok(v) = v {
+            let v = Zeroizing::new(v);
+            // Eight bytes wherever the file is read: a CK_ULONG is four on
+            // some platforms.
+            #[allow(clippy::unnecessary_cast)]
+            b.extend_from_slice(&(ty as u64).to_le_bytes());
+            b.extend_from_slice(&(v.len() as u32).to_le_bytes());
+            b.extend_from_slice(&v);
+        }
+    }
+    b
+}
+
+fn parse_object(mut b: &[u8]) -> Option<Object> {
+    let mut map = BTreeMap::new();
+    while !b.is_empty() {
+        let ty = u64::from_le_bytes(b.get(..8)?.try_into().ok()?) as c_ulong;
+        let n = u32::from_le_bytes(b.get(8..12)?.try_into().ok()?) as usize;
+        map.insert(ty, b.get(12..12 + n)?.to_vec());
+        b = &b[12 + n..];
+    }
+    let t = Template(map);
+    let class = t.ulong(CKA_CLASS).ok()??;
+    let key_type = t.ulong(CKA_KEY_TYPE).ok()??;
+    let kind = if key_type == CKK_GENERIC_SECRET { Kind::Secret } else { Kind::from(key_type, t.ulong(CKA_PARAMETER_SET).ok()??)? };
+    let mut o = object(class, kind, Zeroizing::new(t.bytes(CKA_VALUE)), &t, t.bool(CKA_LOCAL, false).ok()?, 0).ok()?;
+    o.session = None;
+    o.token = true;
+    Some(o)
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -247,6 +397,7 @@ fn object(class: c_ulong, kind: Kind, value: Zeroizing<Vec<u8>>, t: &Template, l
         encapsulate: t.bool(CKA_ENCAPSULATE, class == CKO_PUBLIC_KEY && matches!(kind, Kind::Kem(_)))?,
         decapsulate: t.bool(CKA_DECAPSULATE, class == CKO_PRIVATE_KEY && matches!(kind, Kind::Kem(_)))?,
         session: if token { None } else { Some(session) },
+        file: None,
     })
 }
 
@@ -302,7 +453,9 @@ pub extern "C" fn basis_p11_Initialize(_init_args: *mut c_void) -> Rv {
     if guard.is_some() {
         return CKR_CRYPTOKI_ALREADY_INITIALIZED;
     }
-    *guard = Some(State::default());
+    let mut s = State::new();
+    tri!(s.sync());
+    *guard = Some(s);
     CKR_OK
 }
 
@@ -370,6 +523,11 @@ pub unsafe extern "C" fn basis_p11_OpenSession(slot: c_ulong, flags: c_ulong, _a
 fn close(s: &mut State, h: Handle) {
     s.sessions.remove(&h);
     s.objects.retain(|_, o| o.session != Some(h));
+    // The login belongs to the application's sessions; with the last gone,
+    // it ends.
+    if s.sessions.is_empty() {
+        s.logout();
+    }
 }
 
 #[no_mangle]
@@ -410,21 +568,192 @@ pub unsafe extern "C" fn basis_p11_GetSessionInfo(session: Handle, info: *mut Se
         }
         // SAFETY: checked not null; the caller's.
         unsafe {
-            *info = SessionInfo { slot_id: SLOT, state: CKS_RW_PUBLIC_SESSION, flags: CKF_SERIAL_SESSION | CKF_RW_SESSION, device_error: 0 };
+            let state = match s.login {
+                Some(CKU_USER) => CKS_RW_USER_FUNCTIONS,
+                Some(_) => CKS_RW_SO_FUNCTIONS,
+                None => CKS_RW_PUBLIC_SESSION,
+            };
+            *info = SessionInfo { slot_id: SLOT, state, flags: CKF_SERIAL_SESSION | CKF_RW_SESSION, device_error: 0 };
         }
         CKR_OK
     })
 }
 
-/// No PIN: logging in changes nothing.
+/// A PIN as the caller passed it.
+///
+/// # Safety
+/// `pin`, if not null, points to `len` bytes.
+unsafe fn pin<'a>(pin: *const c_uchar, len: c_ulong) -> Result<&'a [u8], Rv> {
+    if pin.is_null() {
+        // No protected authentication path: a PIN is always given.
+        return Err(CKR_ARGUMENTS_BAD);
+    }
+    let len = len as usize;
+    if !(MIN_PIN..=MAX_PIN).contains(&len) {
+        return Err(CKR_PIN_LEN_RANGE);
+    }
+    Ok(std::slice::from_raw_parts(pin, len))
+}
+
+/// # Safety
+/// As PKCS#11 requires of its caller.
 #[no_mangle]
-pub extern "C" fn basis_p11_Login(session: Handle, _user: c_ulong, _pin: *mut c_uchar, _pin_len: c_ulong) -> Rv {
-    with_state(|s| if s.sessions.contains_key(&session) { CKR_OK } else { CKR_SESSION_HANDLE_INVALID })
+pub unsafe extern "C" fn basis_p11_Login(session: Handle, user: c_ulong, pin_: *mut c_uchar, pin_len: c_ulong) -> Rv {
+    with_state(|s| {
+        if !s.sessions.contains_key(&session) {
+            return CKR_SESSION_HANDLE_INVALID;
+        }
+        if user != CKU_USER && user != CKU_SO {
+            return CKR_USER_TYPE_INVALID;
+        }
+        match s.login {
+            Some(u) if u == user => return CKR_USER_ALREADY_LOGGED_IN,
+            Some(_) => return CKR_USER_ANOTHER_ALREADY_LOGGED_IN,
+            None => {}
+        }
+        let pin = tri!(unsafe { pin(pin_, pin_len) });
+        let Some(token) = tri!(s.token()) else { return CKR_USER_PIN_NOT_INITIALIZED };
+        let wrap = if user == CKU_SO {
+            token.so
+        } else {
+            let Some(w) = token.user else { return CKR_USER_PIN_NOT_INITIALIZED };
+            w
+        };
+        let Some(master) = wrap.unwrap(pin) else { return CKR_PIN_INCORRECT };
+        s.login = Some(user);
+        s.master = Some(master);
+        if user == CKU_USER {
+            if let Err(rv) = s.sync() {
+                s.logout();
+                return rv;
+            }
+        }
+        CKR_OK
+    })
 }
 
 #[no_mangle]
 pub extern "C" fn basis_p11_Logout(session: Handle) -> Rv {
-    with_state(|s| if s.sessions.contains_key(&session) { CKR_OK } else { CKR_SESSION_HANDLE_INVALID })
+    with_state(|s| {
+        if !s.sessions.contains_key(&session) {
+            return CKR_SESSION_HANDLE_INVALID;
+        }
+        if s.login.is_none() {
+            return CKR_USER_NOT_LOGGED_IN;
+        }
+        s.logout();
+        CKR_OK
+    })
+}
+
+/// Initialise the token: every stored object destroyed, a new master key,
+/// the officer's PIN set (checked first if the token was initialised), the
+/// user's PIN unset.
+///
+/// # Safety
+/// As PKCS#11 requires of its caller.
+#[no_mangle]
+pub unsafe extern "C" fn basis_p11_InitToken(slot: c_ulong, so_pin: *mut c_uchar, so_len: c_ulong, label: *mut c_uchar) -> Rv {
+    with_state(|s| {
+        if slot != SLOT {
+            return CKR_SLOT_ID_INVALID;
+        }
+        if !s.sessions.is_empty() {
+            return CKR_SESSION_EXISTS;
+        }
+        if label.is_null() {
+            return CKR_ARGUMENTS_BAD;
+        }
+        let pin = tri!(unsafe { pin(so_pin, so_len) });
+        if let Some(old) = tri!(s.token()) {
+            if old.so.unwrap(pin).is_none() {
+                return CKR_PIN_INCORRECT;
+            }
+        }
+        let master = Zeroizing::new(tri!(store::random::<32>().map_err(|_| CKR_FUNCTION_FAILED)));
+        let so = tri!(Wrap::new(&master, pin).map_err(|_| CKR_FUNCTION_FAILED));
+        // SAFETY: a label is 32 bytes, blank-padded.
+        let label: [u8; 32] = unsafe { std::slice::from_raw_parts(label, 32) }.try_into().unwrap();
+        if s.store.clear().and_then(|_| s.store.write_token(&Token { label, so, user: None })).is_err() {
+            return CKR_DEVICE_ERROR;
+        }
+        s.objects.retain(|_, o| o.file.is_none());
+        CKR_OK
+    })
+}
+
+/// The officer sets the user's PIN.
+///
+/// # Safety
+/// As PKCS#11 requires of its caller.
+#[no_mangle]
+pub unsafe extern "C" fn basis_p11_InitPIN(session: Handle, pin_: *mut c_uchar, pin_len: c_ulong) -> Rv {
+    with_state(|s| {
+        if !s.sessions.contains_key(&session) {
+            return CKR_SESSION_HANDLE_INVALID;
+        }
+        if s.login != Some(CKU_SO) {
+            return CKR_USER_NOT_LOGGED_IN;
+        }
+        let pin = tri!(unsafe { pin(pin_, pin_len) });
+        let Some(mut token) = tri!(s.token()) else { return CKR_USER_PIN_NOT_INITIALIZED };
+        let master = s.master.as_ref().unwrap();
+        token.user = Some(tri!(Wrap::new(master, pin).map_err(|_| CKR_FUNCTION_FAILED)));
+        if s.store.write_token(&token).is_err() {
+            return CKR_DEVICE_ERROR;
+        }
+        CKR_OK
+    })
+}
+
+/// Change the PIN of whoever is logged in (the user's, if no one is).
+///
+/// # Safety
+/// As PKCS#11 requires of its caller.
+#[no_mangle]
+pub unsafe extern "C" fn basis_p11_SetPIN(session: Handle, old: *mut c_uchar, old_len: c_ulong, new: *mut c_uchar, new_len: c_ulong) -> Rv {
+    with_state(|s| {
+        if !s.sessions.contains_key(&session) {
+            return CKR_SESSION_HANDLE_INVALID;
+        }
+        let (old, new) = (tri!(unsafe { pin(old, old_len) }), tri!(unsafe { pin(new, new_len) }));
+        let Some(mut token) = tri!(s.token()) else { return CKR_USER_PIN_NOT_INITIALIZED };
+        let so = s.login == Some(CKU_SO);
+        let wrap = if so { Some(&token.so) } else { token.user.as_ref() };
+        let Some(wrap) = wrap else { return CKR_USER_PIN_NOT_INITIALIZED };
+        let Some(master) = wrap.unwrap(old) else { return CKR_PIN_INCORRECT };
+        let w = tri!(Wrap::new(&master, new).map_err(|_| CKR_FUNCTION_FAILED));
+        if so {
+            token.so = w;
+        } else {
+            token.user = Some(w);
+        }
+        if s.store.write_token(&token).is_err() {
+            return CKR_DEVICE_ERROR;
+        }
+        CKR_OK
+    })
+}
+
+/// The token's flags and label, for C_GetTokenInfo (own.c).
+///
+/// # Safety
+/// `label` points to 32 writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn basis_p11_token_info(label: *mut c_uchar) -> c_ulong {
+    let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let token = guard.as_ref().and_then(|s| s.store.token().ok().flatten());
+    let mut flags = CKF_RNG | CKF_LOGIN_REQUIRED;
+    let mut name = *b"Basis                           ";
+    if let Some(t) = token {
+        flags |= CKF_TOKEN_INITIALIZED;
+        if t.user.is_some() {
+            flags |= CKF_USER_PIN_INITIALIZED;
+        }
+        name = t.label;
+    }
+    std::ptr::copy_nonoverlapping(name.as_ptr(), label, 32);
+    flags
 }
 
 // ------------------------------------------------------------------ objects
@@ -456,9 +785,8 @@ pub unsafe extern "C" fn basis_p11_CreateObject(session: Handle, templ: *mut Att
             return CKR_ATTRIBUTE_VALUE_INVALID;
         }
         let o = tri!(object(class, kind, value, &t, false, session));
-        let h = s.handle();
-        s.objects.insert(h, o);
-        *object_out = h;
+        tri!(s.admit(&o));
+        *object_out = tri!(s.add(o));
         CKR_OK
     })
 }
@@ -469,9 +797,13 @@ pub extern "C" fn basis_p11_DestroyObject(session: Handle, object: Handle) -> Rv
         if !s.sessions.contains_key(&session) {
             return CKR_SESSION_HANDLE_INVALID;
         }
-        if s.objects.remove(&object).is_none() {
-            return CKR_OBJECT_HANDLE_INVALID;
+        let Some(file) = s.object(object).map(|o| o.file.clone()) else { return CKR_OBJECT_HANDLE_INVALID };
+        if let Some(f) = file {
+            if s.store.remove(&f).is_err() {
+                return CKR_DEVICE_ERROR;
+            }
         }
+        s.objects.remove(&object);
         CKR_OK
     })
 }
@@ -521,7 +853,7 @@ pub unsafe extern "C" fn basis_p11_GetAttributeValue(session: Handle, object: Ha
         if !s.sessions.contains_key(&session) {
             return CKR_SESSION_HANDLE_INVALID;
         }
-        let Some(o) = s.objects.get(&object) else { return CKR_OBJECT_HANDLE_INVALID };
+        let Some(o) = s.object(object) else { return CKR_OBJECT_HANDLE_INVALID };
         if count > 0 && templ.is_null() {
             return CKR_ARGUMENTS_BAD;
         }
@@ -557,9 +889,14 @@ pub unsafe extern "C" fn basis_p11_GetAttributeValue(session: Handle, object: Ha
 pub unsafe extern "C" fn basis_p11_FindObjectsInit(session: Handle, templ: *mut Attribute, count: c_ulong) -> Rv {
     let t = tri!(Template::read(templ, count));
     with_state(|s| {
+        if !s.sessions.contains_key(&session) {
+            return CKR_SESSION_HANDLE_INVALID;
+        }
+        tri!(s.sync());
         let found: Vec<Handle> = s
             .objects
             .iter()
+            .filter(|(_, o)| s.visible(o))
             .filter(|(_, o)| t.0.iter().all(|(&ty, want)| attribute(o, ty).is_ok_and(|v| &v == want)))
             .map(|(&h, _)| h)
             .collect();
@@ -646,9 +983,19 @@ pub unsafe extern "C" fn basis_p11_GenerateKeyPair(
         }
         let public = tri!(object(CKO_PUBLIC_KEY, kind, Zeroizing::new(pk), &public_t, true, session));
         let private = tri!(object(CKO_PRIVATE_KEY, kind, sk, &private_t, true, session));
-        let (hp, hs) = (s.handle(), s.handle());
-        s.objects.insert(hp, public);
-        s.objects.insert(hs, private);
+        tri!(s.admit(&public));
+        tri!(s.admit(&private));
+        let hp = tri!(s.add(public));
+        let hs = match s.add(private) {
+            Ok(h) => h,
+            Err(rv) => {
+                // Not half a pair: the public key goes too.
+                if let Some(f) = s.objects.remove(&hp).and_then(|o| o.file) {
+                    let _ = s.store.remove(&f);
+                }
+                return rv;
+            }
+        };
         *public_key = hp;
         *private_key = hs;
         CKR_OK
@@ -696,7 +1043,7 @@ pub unsafe extern "C" fn basis_p11_SignInit(session: Handle, mechanism: *mut Mec
     }
     let (context, deterministic) = tri!(dsa_parameter(&*mechanism));
     with_state(|s| {
-        match s.objects.get(&key) {
+        match s.object(key) {
             Some(o) if o.class == CKO_PRIVATE_KEY && matches!(o.kind, Kind::Dsa(_)) => {
                 if !o.sign {
                     return CKR_KEY_FUNCTION_NOT_PERMITTED;
@@ -709,7 +1056,82 @@ pub unsafe extern "C" fn basis_p11_SignInit(session: Handle, mechanism: *mut Mec
         if sess.operation.is_some() {
             return CKR_OPERATION_ACTIVE;
         }
-        sess.operation = Some(Operation::Sign { key, context, deterministic });
+        sess.operation = Some(Operation::Sign { key, context, deterministic, parts: None });
+        CKR_OK
+    })
+}
+
+/// Sign the message, given whole (`Some`) or gathered in parts (`None`),
+/// with the session's signing operation; a query for the length leaves the
+/// operation active.
+///
+/// # Safety
+/// `signature` and `signature_len` as C_Sign's.
+unsafe fn sign(s: &mut State, session: Handle, whole: Option<&[u8]>, signature: *mut c_uchar, signature_len: *mut c_ulong) -> Rv {
+    let Some(sess) = s.sessions.get(&session) else { return CKR_SESSION_HANDLE_INVALID };
+    let Some(Operation::Sign { key, context, deterministic, parts }) = &sess.operation else {
+        return CKR_OPERATION_NOT_INITIALIZED;
+    };
+    // C_Sign after C_SignUpdate, or C_SignFinal without it, is out of turn.
+    if whole.is_some() == parts.is_some() {
+        return CKR_OPERATION_ACTIVE;
+    }
+    let (key, deterministic) = (*key, *deterministic);
+    let Some(o) = s.object(key) else {
+        s.sessions.get_mut(&session).unwrap().operation = None;
+        return CKR_KEY_HANDLE_INVALID;
+    };
+    let Kind::Dsa(set) = o.kind else { unreachable!() };
+    if signature_len.is_null() {
+        return CKR_ARGUMENTS_BAD;
+    }
+    if signature.is_null() {
+        *signature_len = set.signature_len() as c_ulong;
+        return CKR_OK;
+    }
+    if (*signature_len as usize) < set.signature_len() {
+        *signature_len = set.signature_len() as c_ulong;
+        return CKR_BUFFER_TOO_SMALL;
+    }
+    let m = whole.unwrap_or_else(|| parts.as_deref().unwrap());
+    let d = tri!(dsa(set));
+    let sig = if deterministic { d.sign_deterministic(&o.value, m, context) } else { d.sign(&o.value, m, context) };
+    s.sessions.get_mut(&session).unwrap().operation = None;
+    match sig {
+        Ok(sig) => give(&sig, signature, signature_len),
+        Err(_) => CKR_FUNCTION_FAILED,
+    }
+}
+
+/// The caller's data, which may be empty.
+///
+/// # Safety
+/// `data`, if not null, points to `len` bytes.
+unsafe fn data<'a>(data: *const c_uchar, len: c_ulong) -> Result<&'a [u8], Rv> {
+    match (data.is_null(), len) {
+        (_, 0) => Ok(&[]),
+        (true, _) => Err(CKR_ARGUMENTS_BAD),
+        (false, n) => Ok(std::slice::from_raw_parts(data, n as usize)),
+    }
+}
+
+/// # Safety
+/// As PKCS#11 requires of its caller.
+#[no_mangle]
+pub unsafe extern "C" fn basis_p11_Sign(session: Handle, data_: *mut c_uchar, data_len: c_ulong, signature: *mut c_uchar, signature_len: *mut c_ulong) -> Rv {
+    let m = tri!(data(data_, data_len));
+    with_state(|s| sign(s, session, Some(m), signature, signature_len))
+}
+
+/// # Safety
+/// As PKCS#11 requires of its caller.
+#[no_mangle]
+pub unsafe extern "C" fn basis_p11_SignUpdate(session: Handle, part: *mut c_uchar, part_len: c_ulong) -> Rv {
+    let m = tri!(data(part, part_len));
+    with_state(|s| {
+        let Some(sess) = s.sessions.get_mut(&session) else { return CKR_SESSION_HANDLE_INVALID };
+        let Some(Operation::Sign { parts, .. }) = &mut sess.operation else { return CKR_OPERATION_NOT_INITIALIZED };
+        parts.get_or_insert_with(|| Zeroizing::new(Vec::new())).extend_from_slice(m);
         CKR_OK
     })
 }
@@ -717,38 +1139,13 @@ pub unsafe extern "C" fn basis_p11_SignInit(session: Handle, mechanism: *mut Mec
 /// # Safety
 /// As PKCS#11 requires of its caller.
 #[no_mangle]
-pub unsafe extern "C" fn basis_p11_Sign(session: Handle, data: *mut c_uchar, data_len: c_ulong, signature: *mut c_uchar, signature_len: *mut c_ulong) -> Rv {
+pub unsafe extern "C" fn basis_p11_SignFinal(session: Handle, signature: *mut c_uchar, signature_len: *mut c_ulong) -> Rv {
     with_state(|s| {
-        let Some(sess) = s.sessions.get_mut(&session) else { return CKR_SESSION_HANDLE_INVALID };
-        let Some(Operation::Sign { key, context, deterministic }) = &sess.operation else {
-            return CKR_OPERATION_NOT_INITIALIZED;
-        };
-        let (key, context, deterministic) = (*key, context.clone(), *deterministic);
-        let Some(o) = s.objects.get(&key) else {
-            s.sessions.get_mut(&session).unwrap().operation = None;
-            return CKR_KEY_HANDLE_INVALID;
-        };
-        let Kind::Dsa(set) = o.kind else { unreachable!() };
-        if signature_len.is_null() || (data.is_null() && data_len > 0) {
-            return CKR_ARGUMENTS_BAD;
+        // A message given in no parts at all is the empty one.
+        if let Some(Session { operation: Some(Operation::Sign { parts: p @ None, .. }), .. }) = s.sessions.get_mut(&session) {
+            *p = Some(Zeroizing::new(Vec::new()));
         }
-        // A query for the length leaves the operation active.
-        if signature.is_null() {
-            *signature_len = set.signature_len() as c_ulong;
-            return CKR_OK;
-        }
-        if (*signature_len as usize) < set.signature_len() {
-            *signature_len = set.signature_len() as c_ulong;
-            return CKR_BUFFER_TOO_SMALL;
-        }
-        let m = if data_len == 0 { &[][..] } else { std::slice::from_raw_parts(data, data_len as usize) };
-        let d = tri!(dsa(set));
-        let sig = if deterministic { d.sign_deterministic(&o.value, m, &context) } else { d.sign(&o.value, m, &context) };
-        s.sessions.get_mut(&session).unwrap().operation = None;
-        match sig {
-            Ok(sig) => give(&sig, signature, signature_len),
-            Err(_) => CKR_FUNCTION_FAILED,
-        }
+        sign(s, session, None, signature, signature_len)
     })
 }
 
@@ -761,7 +1158,7 @@ pub unsafe extern "C" fn basis_p11_VerifyInit(session: Handle, mechanism: *mut M
     }
     let (context, _) = tri!(dsa_parameter(&*mechanism));
     with_state(|s| {
-        match s.objects.get(&key) {
+        match s.object(key) {
             Some(o) if o.class == CKO_PUBLIC_KEY && matches!(o.kind, Kind::Dsa(_)) => {
                 if !o.verify {
                     return CKR_KEY_FUNCTION_NOT_PERMITTED;
@@ -774,7 +1171,57 @@ pub unsafe extern "C" fn basis_p11_VerifyInit(session: Handle, mechanism: *mut M
         if sess.operation.is_some() {
             return CKR_OPERATION_ACTIVE;
         }
-        sess.operation = Some(Operation::Verify { key, context });
+        sess.operation = Some(Operation::Verify { key, context, parts: None });
+        CKR_OK
+    })
+}
+
+/// Verify the message, whole or gathered in parts; the operation ends.
+///
+/// # Safety
+/// `signature` points to `signature_len` bytes if not null.
+unsafe fn verify(s: &mut State, session: Handle, whole: Option<&[u8]>, signature: *mut c_uchar, signature_len: c_ulong) -> Rv {
+    let Some(sess) = s.sessions.get_mut(&session) else { return CKR_SESSION_HANDLE_INVALID };
+    let Some(Operation::Verify { key, context, parts }) = sess.operation.take() else {
+        return CKR_OPERATION_NOT_INITIALIZED;
+    };
+    if whole.is_some() == parts.is_some() {
+        return CKR_OPERATION_ACTIVE;
+    }
+    let Some(o) = s.object(key) else { return CKR_KEY_HANDLE_INVALID };
+    let Kind::Dsa(set) = o.kind else { unreachable!() };
+    if signature.is_null() {
+        return CKR_ARGUMENTS_BAD;
+    }
+    if signature_len as usize != set.signature_len() {
+        return CKR_SIGNATURE_LEN_RANGE;
+    }
+    let m = whole.unwrap_or_else(|| parts.as_deref().unwrap());
+    let sig = std::slice::from_raw_parts(signature, signature_len as usize);
+    if tri!(dsa(set)).verify(&o.value, m, sig, &context) {
+        CKR_OK
+    } else {
+        CKR_SIGNATURE_INVALID
+    }
+}
+
+/// # Safety
+/// As PKCS#11 requires of its caller.
+#[no_mangle]
+pub unsafe extern "C" fn basis_p11_Verify(session: Handle, data_: *mut c_uchar, data_len: c_ulong, signature: *mut c_uchar, signature_len: c_ulong) -> Rv {
+    let m = tri!(data(data_, data_len));
+    with_state(|s| verify(s, session, Some(m), signature, signature_len))
+}
+
+/// # Safety
+/// As PKCS#11 requires of its caller.
+#[no_mangle]
+pub unsafe extern "C" fn basis_p11_VerifyUpdate(session: Handle, part: *mut c_uchar, part_len: c_ulong) -> Rv {
+    let m = tri!(data(part, part_len));
+    with_state(|s| {
+        let Some(sess) = s.sessions.get_mut(&session) else { return CKR_SESSION_HANDLE_INVALID };
+        let Some(Operation::Verify { parts, .. }) = &mut sess.operation else { return CKR_OPERATION_NOT_INITIALIZED };
+        parts.get_or_insert_with(Vec::new).extend_from_slice(m);
         CKR_OK
     })
 }
@@ -782,27 +1229,12 @@ pub unsafe extern "C" fn basis_p11_VerifyInit(session: Handle, mechanism: *mut M
 /// # Safety
 /// As PKCS#11 requires of its caller.
 #[no_mangle]
-pub unsafe extern "C" fn basis_p11_Verify(session: Handle, data: *mut c_uchar, data_len: c_ulong, signature: *mut c_uchar, signature_len: c_ulong) -> Rv {
+pub unsafe extern "C" fn basis_p11_VerifyFinal(session: Handle, signature: *mut c_uchar, signature_len: c_ulong) -> Rv {
     with_state(|s| {
-        let Some(sess) = s.sessions.get_mut(&session) else { return CKR_SESSION_HANDLE_INVALID };
-        let Some(Operation::Verify { key, context }) = sess.operation.take() else {
-            return CKR_OPERATION_NOT_INITIALIZED;
-        };
-        let Some(o) = s.objects.get(&key) else { return CKR_KEY_HANDLE_INVALID };
-        let Kind::Dsa(set) = o.kind else { unreachable!() };
-        if (data.is_null() && data_len > 0) || signature.is_null() {
-            return CKR_ARGUMENTS_BAD;
+        if let Some(Session { operation: Some(Operation::Verify { parts: p @ None, .. }), .. }) = s.sessions.get_mut(&session) {
+            *p = Some(Vec::new());
         }
-        if signature_len as usize != set.signature_len() {
-            return CKR_SIGNATURE_LEN_RANGE;
-        }
-        let m = if data_len == 0 { &[][..] } else { std::slice::from_raw_parts(data, data_len as usize) };
-        let sig = std::slice::from_raw_parts(signature, signature_len as usize);
-        if tri!(dsa(set)).verify(&o.value, m, sig, &context) {
-            CKR_OK
-        } else {
-            CKR_SIGNATURE_INVALID
-        }
+        verify(s, session, None, signature, signature_len)
     })
 }
 
@@ -821,9 +1253,8 @@ fn secret(s: &mut State, session: Handle, t: &Template, value: &[u8]) -> Result<
         }
     }
     let o = object(CKO_SECRET_KEY, Kind::Secret, Zeroizing::new(value.to_vec()), t, true, session)?;
-    let h = s.handle();
-    s.objects.insert(h, o);
-    Ok(h)
+    s.admit(&o)?;
+    s.add(o)
 }
 
 /// # Safety
@@ -850,7 +1281,7 @@ pub unsafe extern "C" fn basis_p11_EncapsulateKey(
         if !s.sessions.contains_key(&session) {
             return CKR_SESSION_HANDLE_INVALID;
         }
-        let (set, ek) = match s.objects.get(&public_key) {
+        let (set, ek) = match s.object(public_key) {
             Some(o) if o.class == CKO_PUBLIC_KEY => match o.kind {
                 Kind::Kem(set) if o.encapsulate => (set, o.value.to_vec()),
                 Kind::Kem(_) => return CKR_KEY_FUNCTION_NOT_PERMITTED,
@@ -906,7 +1337,7 @@ pub unsafe extern "C" fn basis_p11_DecapsulateKey(
         if !s.sessions.contains_key(&session) {
             return CKR_SESSION_HANDLE_INVALID;
         }
-        let (set, dk) = match s.objects.get(&private_key) {
+        let (set, dk) = match s.object(private_key) {
             Some(o) if o.class == CKO_PRIVATE_KEY => match o.kind {
                 Kind::Kem(set) if o.decapsulate => (set, Zeroizing::new(o.value.to_vec())),
                 Kind::Kem(_) => return CKR_KEY_FUNCTION_NOT_PERMITTED,
@@ -963,6 +1394,75 @@ pub unsafe extern "C" fn basis_p11_GenerateRandom(session: Handle, out: *mut c_u
             Ok(()) => CKR_OK,
             Err(_) => CKR_FUNCTION_FAILED,
         }
+    })
+}
+
+// ------------------------------------------------------- for basis-token
+
+/// The token's directory, as this process would use it.
+pub fn token_dir() -> PathBuf {
+    Store::from_env().dir().to_path_buf()
+}
+
+/// Run `f` on a module initialised for it alone, with one session open.
+fn alone<T>(f: impl FnOnce(Handle) -> Result<T, Rv>) -> Result<T, Rv> {
+    let check = |rv: Rv| if rv == CKR_OK { Ok(()) } else { Err(rv) };
+    check(basis_p11_Initialize(std::ptr::null_mut()))?;
+    let mut h: Handle = 0;
+    // SAFETY: the handle is ours to write.
+    let out = check(unsafe { basis_p11_OpenSession(SLOT, CKF_SERIAL_SESSION | CKF_RW_SESSION, std::ptr::null_mut(), std::ptr::null_mut(), &mut h) })
+        .and_then(|_| f(h));
+    basis_p11_Finalize(std::ptr::null_mut());
+    out
+}
+
+/// Initialise the token with a label and the officer's PIN, and set the
+/// user's PIN: what C_InitToken, C_Login as officer and C_InitPIN do.
+pub fn init_token(label: &str, so_pin: &[u8], user_pin: &[u8]) -> Result<(), Rv> {
+    let check = |rv: Rv| if rv == CKR_OK { Ok(()) } else { Err(rv) };
+    let mut l = [b' '; 32];
+    let n = label.len().min(32);
+    l[..n].copy_from_slice(&label.as_bytes()[..n]);
+    check(basis_p11_Initialize(std::ptr::null_mut()))?;
+    // SAFETY: the PINs and label are ours, of the lengths given.
+    let r = check(unsafe { basis_p11_InitToken(SLOT, so_pin.as_ptr() as *mut _, so_pin.len() as c_ulong, l.as_mut_ptr()) });
+    basis_p11_Finalize(std::ptr::null_mut());
+    r?;
+    alone(|h| unsafe {
+        check(basis_p11_Login(h, CKU_SO, so_pin.as_ptr() as *mut _, so_pin.len() as c_ulong))?;
+        check(basis_p11_InitPIN(h, user_pin.as_ptr() as *mut _, user_pin.len() as c_ulong))
+    })
+}
+
+/// The stored objects one line each, the private ones too if the user's
+/// PIN is given.
+pub fn list_objects(user_pin: Option<&[u8]>) -> Result<Vec<String>, Rv> {
+    let check = |rv: Rv| if rv == CKR_OK { Ok(()) } else { Err(rv) };
+    alone(|h| {
+        if let Some(p) = user_pin {
+            // SAFETY: the PIN is ours, of the length given.
+            check(unsafe { basis_p11_Login(h, CKU_USER, p.as_ptr() as *mut _, p.len() as c_ulong) })?;
+        }
+        let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let s = guard.as_ref().ok_or(CKR_CRYPTOKI_NOT_INITIALIZED)?;
+        Ok(s.objects
+            .values()
+            .filter(|o| o.file.is_some() && s.visible(o))
+            .map(|o| {
+                let class = match o.class {
+                    CKO_PUBLIC_KEY => "public key",
+                    CKO_PRIVATE_KEY => "private key",
+                    _ => "secret key",
+                };
+                let kind = match o.kind {
+                    Kind::Kem(p) => p.name().to_string(),
+                    Kind::Dsa(p) => p.name().to_string(),
+                    Kind::Secret => "generic secret".to_string(),
+                };
+                format!("{:<12} {:<12} label {:?} id {}", class, kind, String::from_utf8_lossy(&o.label),
+                        o.id.iter().map(|b| format!("{b:02x}")).collect::<String>())
+            })
+            .collect())
     })
 }
 

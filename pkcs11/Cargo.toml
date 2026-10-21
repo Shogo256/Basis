@@ -13,7 +13,9 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+argon2 = "0.5.3"
 basis = { path = "../host" }
+chacha20poly1305 = "0.10.1"
 getrandom = "0.2"
 zeroize = "1.8"
 

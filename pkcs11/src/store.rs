@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Where the token keeps what outlives a process, and how it is sealed:
+//! the one part of the module a hardware token replaces (its secure
+//! storage and its key wrapping), behind the same PKCS#11 functions.
+//!
+//! A directory, `$BASIS_TOKEN_DIR`, else `$XDG_DATA_HOME/basis-token`, else
+//! `~/.local/share/basis-token`, holds
+//!
+//! - `token`: the label, and the token's master key wrapped once under the
+//!   security officer's PIN and once under the user's;
+//! - `objects/NAME`: one token object each, its attributes in the clear
+//!   for a public key, sealed under the master key otherwise.
+//!
+//! A PIN becomes a key by Argon2id (19 MiB, two passes: OWASP's minimum);
+//! keys and objects are sealed with ChaCha20-Poly1305, an object's name
+//! bound in as associated data so that sealed objects cannot be swapped.
+//! A wrong PIN fails the seal's tag, so nothing else records the PINs.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use argon2::{Algorithm, Argon2, Params, Version};
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use zeroize::Zeroizing;
+
+pub type MasterKey = Zeroizing<[u8; 32]>;
+
+const TOKEN_MAGIC: &[u8] = b"BASIS-TOKEN-1\n";
+const OBJECT_MAGIC: &[u8] = b"BASIS-OBJECT-1\n";
+const ARGON2_M_KIB: u32 = 19 * 1024;
+const ARGON2_T: u32 = 2;
+const ARGON2_P: u32 = 1;
+const WRAP_LEN: usize = 16 + 12 + 12 + 48;
+
+/// The master key under one PIN: Argon2id's salt and parameters, and the
+/// sealed key.
+#[derive(Clone)]
+pub struct Wrap {
+    salt: [u8; 16],
+    m: u32,
+    t: u32,
+    p: u32,
+    nonce: [u8; 12],
+    sealed: [u8; 48],
+}
+
+/// The token's record: its label and the master key under each PIN.
+#[derive(Clone)]
+pub struct Token {
+    pub label: [u8; 32],
+    pub so: Wrap,
+    pub user: Option<Wrap>,
+}
+
+pub fn random<const N: usize>() -> Result<[u8; N], io::Error> {
+    let mut b = [0u8; N];
+    getrandom::getrandom(&mut b).map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(b)
+}
+
+fn pin_key(pin: &[u8], salt: &[u8; 16], m: u32, t: u32, p: u32) -> Option<Zeroizing<[u8; 32]>> {
+    let params = Params::new(m, t, p, Some(32)).ok()?;
+    let mut k = Zeroizing::new([0u8; 32]);
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params).hash_password_into(pin, salt, &mut k[..]).ok()?;
+    Some(k)
+}
+
+fn seal(key: &[u8; 32], nonce: &[u8; 12], msg: &[u8], aad: &[u8]) -> Vec<u8> {
+    ChaCha20Poly1305::new(Key::from_slice(key))
+        .encrypt(Nonce::from_slice(nonce), Payload { msg, aad })
+        .expect("sealing does not fail")
+}
+
+fn open(key: &[u8; 32], nonce: &[u8; 12], sealed: &[u8], aad: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    ChaCha20Poly1305::new(Key::from_slice(key))
+        .decrypt(Nonce::from_slice(nonce), Payload { msg: sealed, aad })
+        .ok()
+        .map(Zeroizing::new)
+}
+
+impl Wrap {
+    /// The master key under `pin`.
+    pub fn new(master: &MasterKey, pin: &[u8]) -> io::Result<Wrap> {
+        let (salt, nonce) = (random::<16>()?, random::<12>()?);
+        let k = pin_key(pin, &salt, ARGON2_M_KIB, ARGON2_T, ARGON2_P).ok_or_else(|| io::Error::other("argon2"))?;
+        let sealed: [u8; 48] = seal(&k, &nonce, &master[..], b"basis master key").try_into().unwrap();
+        Ok(Wrap { salt, m: ARGON2_M_KIB, t: ARGON2_T, p: ARGON2_P, nonce, sealed })
+    }
+
+    /// The master key, if `pin` is the one it was wrapped under.
+    pub fn unwrap(&self, pin: &[u8]) -> Option<MasterKey> {
+        let k = pin_key(pin, &self.salt, self.m, self.t, self.p)?;
+        let m = open(&k, &self.nonce, &self.sealed, b"basis master key")?;
+        let mut out = Zeroizing::new([0u8; 32]);
+        out.copy_from_slice(&m);
+        Some(out)
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let mut b = Vec::with_capacity(WRAP_LEN);
+        b.extend_from_slice(&self.salt);
+        for v in [self.m, self.t, self.p] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        b.extend_from_slice(&self.nonce);
+        b.extend_from_slice(&self.sealed);
+        b
+    }
+
+    fn parse(b: &[u8]) -> Option<Wrap> {
+        if b.len() != WRAP_LEN {
+            return None;
+        }
+        let u = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+        Some(Wrap {
+            salt: b[..16].try_into().unwrap(),
+            m: u(16),
+            t: u(20),
+            p: u(24),
+            nonce: b[28..40].try_into().unwrap(),
+            sealed: b[40..88].try_into().unwrap(),
+        })
+    }
+}
+
+impl Token {
+    fn bytes(&self) -> Vec<u8> {
+        let mut b = TOKEN_MAGIC.to_vec();
+        b.extend_from_slice(&self.label);
+        b.extend_from_slice(&self.so.bytes());
+        match &self.user {
+            Some(w) => {
+                b.push(1);
+                b.extend_from_slice(&w.bytes());
+            }
+            None => b.push(0),
+        }
+        b
+    }
+
+    fn parse(b: &[u8]) -> Option<Token> {
+        let b = b.strip_prefix(TOKEN_MAGIC)?;
+        if b.len() < 32 + WRAP_LEN + 1 {
+            return None;
+        }
+        let label = b[..32].try_into().unwrap();
+        let so = Wrap::parse(&b[32..32 + WRAP_LEN])?;
+        let user = match b[32 + WRAP_LEN] {
+            0 if b.len() == 33 + WRAP_LEN => None,
+            1 => Some(Wrap::parse(&b[33 + WRAP_LEN..])?),
+            _ => return None,
+        };
+        Some(Token { label, so, user })
+    }
+}
+
+/// The token's directory.
+pub struct Store {
+    dir: PathBuf,
+}
+
+/// A directory only its owner can read, made with its parents if need be.
+fn private_dir(path: &Path) -> io::Result<()> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(path)
+}
+
+/// Write a file whole or not at all: a temporary beside it, renamed over it.
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    {
+        use std::io::Write;
+        #[cfg(unix)]
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut o = fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        o.mode(0o600);
+        let mut f = o.open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    fs::rename(&tmp, path)
+}
+
+impl Store {
+    pub fn from_env() -> Store {
+        let dir = std::env::var_os("BASIS_TOKEN_DIR")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("XDG_DATA_HOME").map(|d| PathBuf::from(d).join("basis-token")))
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share/basis-token")))
+            .unwrap_or_else(|| PathBuf::from("basis-token"));
+        Store { dir }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn objects_dir(&self) -> PathBuf {
+        self.dir.join("objects")
+    }
+
+    /// The token's record; None before it is initialised.
+    pub fn token(&self) -> io::Result<Option<Token>> {
+        match fs::read(self.dir.join("token")) {
+            Ok(b) => Token::parse(&b).map(Some).ok_or_else(|| io::Error::other("token record unreadable")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn write_token(&self, t: &Token) -> io::Result<()> {
+        private_dir(&self.objects_dir())?;
+        replace(&self.dir.join("token"), &t.bytes())
+    }
+
+    /// The names of the stored objects.
+    pub fn names(&self) -> io::Result<Vec<String>> {
+        let mut out = Vec::new();
+        match fs::read_dir(self.objects_dir()) {
+            Ok(rd) => {
+                for e in rd {
+                    let name = e?.file_name().to_string_lossy().into_owned();
+                    if name.len() == 32 && name.bytes().all(|c| c.is_ascii_hexdigit()) {
+                        out.push(name);
+                    }
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    /// Store an object's attributes, sealed if `master` is given; its new
+    /// name.
+    pub fn put(&self, body: &[u8], master: Option<&MasterKey>) -> io::Result<String> {
+        let name: String = random::<16>()?.iter().map(|b| format!("{b:02x}")).collect();
+        let mut b = OBJECT_MAGIC.to_vec();
+        match master {
+            Some(k) => {
+                let nonce = random::<12>()?;
+                b.push(1);
+                b.extend_from_slice(&nonce);
+                b.extend_from_slice(&seal(k, &nonce, body, name.as_bytes()));
+            }
+            None => {
+                b.push(0);
+                b.extend_from_slice(body);
+            }
+        }
+        private_dir(&self.objects_dir())?;
+        replace(&self.objects_dir().join(&name), &b)?;
+        Ok(name)
+    }
+
+    /// An object's attributes: Ok(None) if it is sealed and no key was
+    /// given; an error if it is unreadable or its seal does not open.
+    pub fn get(&self, name: &str, master: Option<&MasterKey>) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+        let b = fs::read(self.objects_dir().join(name))?;
+        let bad = || io::Error::other(format!("object {name} unreadable"));
+        let b = b.strip_prefix(OBJECT_MAGIC).ok_or_else(bad)?;
+        match b.split_first() {
+            Some((0, body)) => Ok(Some(Zeroizing::new(body.to_vec()))),
+            Some((1, rest)) if rest.len() > 12 => match master {
+                None => Ok(None),
+                Some(k) => open(k, rest[..12].try_into().unwrap(), &rest[12..], name.as_bytes()).map(Some).ok_or_else(bad),
+            },
+            _ => Err(bad()),
+        }
+    }
+
+    pub fn remove(&self, name: &str) -> io::Result<()> {
+        match fs::remove_file(self.objects_dir().join(name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// Every object gone: the token initialised again.
+    pub fn clear(&self) -> io::Result<()> {
+        for n in self.names()? {
+            self.remove(&n)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp() -> Store {
+        let d = std::env::temp_dir().join(format!("basis-store-{}-{:x}", std::process::id(), u64::from_le_bytes(random::<8>().unwrap())));
+        Store { dir: d }
+    }
+
+    #[test]
+    fn a_pin_opens_its_wrap_and_no_other() {
+        let master = Zeroizing::new(random::<32>().unwrap());
+        let w = Wrap::new(&master, b"1234").unwrap();
+        assert_eq!(*w.unwrap(b"1234").unwrap(), *master);
+        assert!(w.unwrap(b"1235").is_none());
+        let back = Wrap::parse(&w.bytes()).unwrap();
+        assert_eq!(*back.unwrap(b"1234").unwrap(), *master);
+    }
+
+    #[test]
+    fn objects_round_trip_and_sealed_ones_need_the_key() {
+        let s = temp();
+        let master = Zeroizing::new(random::<32>().unwrap());
+        let other = Zeroizing::new(random::<32>().unwrap());
+        let open_one = s.put(b"public", None).unwrap();
+        let sealed = s.put(b"private", Some(&master)).unwrap();
+        assert_eq!(&**s.get(&open_one, None).unwrap().unwrap(), b"public");
+        assert!(s.get(&sealed, None).unwrap().is_none());
+        assert_eq!(&**s.get(&sealed, Some(&master)).unwrap().unwrap(), b"private");
+        assert!(s.get(&sealed, Some(&other)).is_err());
+        // A sealed object moved to another name does not open.
+        fs::copy(s.objects_dir().join(&sealed), s.objects_dir().join("0".repeat(32))).unwrap();
+        assert!(s.get(&"0".repeat(32), Some(&master)).is_err());
+        // Nothing of the private value is in the file.
+        let raw = fs::read(s.objects_dir().join(&sealed)).unwrap();
+        assert!(!raw.windows(7).any(|w| w == b"private"));
+        fs::remove_dir_all(s.dir).unwrap();
+    }
+}

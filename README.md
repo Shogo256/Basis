@@ -506,7 +506,7 @@ the `powersave` governor's 0.8 GHz and before the gather, the Rust host took
 `pkcs11/` is ML-KEM and ML-DSA behind PKCS#11 3.2, the interface HSMs and
 smart cards give applications, so that one written against it runs on
 Basis now and on the hardware later with no change but the module it
-loads. It is a soft token: one slot, keys in the process's memory, the
+loads. It is a soft token: one slot, its keys in a directory, the
 operations those of the Rust host.
 
 - Key pairs with `CKM_ML_KEM_KEY_PAIR_GEN` and `CKM_ML_DSA_KEY_PAIR_GEN`,
@@ -515,7 +515,12 @@ operations those of the Rust host.
   secret comes back as a 32-byte `CKK_GENERIC_SECRET` object.
 - `C_Sign` / `C_Verify` with `CKM_ML_DSA` (pure ML-DSA), with a context
   string and hedged or deterministic signing through
-  `CK_SIGN_ADDITIONAL_CONTEXT`.
+  `CK_SIGN_ADDITIONAL_CONTEXT`; also in parts (`C_SignUpdate`,
+  `C_SignFinal` and the same for verifying), the message gathered and
+  signed whole, as ML-DSA must.
+- `C_InitToken`, `C_InitPIN`, `C_SetPIN`, `C_Login`, `C_Logout`: a security
+  officer's PIN and a user's, and private objects seen and used only while
+  the user is logged in.
 - `C_CreateObject` imports a key in its FIPS 203 or 204 encoding;
   `C_GetAttributeValue`, `C_FindObjects*`, `C_DestroyObject`,
   `C_GenerateRandom`. A private key is sensitive and not extractable unless
@@ -524,9 +529,24 @@ operations those of the Rust host.
   `C_GetFunctionList`; what it does not do returns
   `CKR_FUNCTION_NOT_SUPPORTED`.
 
-Not yet: nothing persists (a token object lives until `C_Finalize`), there
-is no PIN (`C_Login` succeeds and changes nothing), and one operation runs
-per session at a time, under one lock.
+A token object (`CKA_TOKEN` true) is kept in `$BASIS_TOKEN_DIR` (by
+default `~/.local/share/basis-token`, owner-only) and seen by every
+process that loads the module. `src/store.rs` is all of it, and the part
+hardware replaces: the token's master key wrapped under each PIN (Argon2id,
+19 MiB and two passes, then ChaCha20-Poly1305), and each object in a file
+of its own, a public key in the clear and anything else sealed under the
+master key with the file's name bound in. A wrong PIN fails the seal, so
+nothing else records the PINs. `basis-token` initialises the token and
+lists what it holds:
+
+```bash
+printf '%s\n%s\n' "$SO_PIN" "$USER_PIN" | pkcs11/target/release/basis-token init mytoken
+```
+
+What a soft token cannot do: the master key and the keys in use are in the
+process's memory while the user is logged in, and nothing limits guesses at
+a stolen directory's PINs but Argon2's cost, so the PINs had best be long.
+One operation runs per session at a time, under one lock.
 
 The C side, the function list in the header's own types and its 104
 entries, is written from the header by `gen_shim.py`, which also writes
@@ -538,10 +558,15 @@ standard does; the module takes either (a value up to 2^16 is a length; above it
 
 `tests/test_pkcs11.py` builds the module and a C application written
 against the header alone (`pkcs11/tests/client.c`), which loads it with
-`dlopen` and runs 92 checks over the six parameter sets: key pairs, both
-KEM directions with the shared secrets compared, signing and verifying with
-and without a context, tampering, import, finding by label, and the end of
-session objects. OpenSSL 3.5 is the other party: it encapsulates to the
+`dlopen` and runs 115 checks: initialising the token and setting both
+PINs, refusing a wrong PIN and a private key before login; over the six
+parameter sets, key pairs, both KEM directions with the shared secrets
+compared, signing and verifying with and without a context, tampering,
+import, finding by label, and the end of session objects; then a pair kept
+on the token and one destroyed, the module finalised and loaded afresh,
+the kept pair found again after login (only its public half before) and
+signing, its value still sensitive, the user's PIN changed. Another
+process, `basis-token`, then sees the kept pair too. OpenSSL 3.5 is the other party: it encapsulates to the
 token's ML-KEM key (the token decapsulates and the secrets agree) and
 verifies the token's ML-DSA signatures with their context.
 
@@ -556,8 +581,32 @@ token, which decapsulates to the same secret: 31 checks, and the
 provider's log shows the six key pairs, three signatures and three
 decapsulations reaching the module. The test skips without
 pkcs11-provider; `PKCS11_PROVIDER` names its `pkcs11.so` if it is not
-installed. Since the token keeps nothing between processes, the
-`openssl` command line can make a key there but not use it afterwards.
+installed. The same test runs the `openssl` command, one process a step:
+`genpkey` makes an ML-DSA-65 and an ML-KEM-768 key pair on the token, a
+later `pkeyutl -sign -rawin` signs with the first by its URI and OpenSSL
+alone verifies, OpenSSL alone encapsulates to the second and a later
+`pkeyutl -decap` gets the same secret on the token; with a wrong PIN the
+key is not found. The configuration it uses:
+
+```
+[pkcs11_sect]
+module = /usr/lib/x86_64-linux-gnu/ossl-modules/pkcs11.so
+pkcs11-module-path = /path/to/libbasis_pkcs11.so
+pkcs11-module-token-pin = file:/path/to/pin
+pkcs11-module-encode-provider-uri-to-pem = true
+activate = 1
+```
+
+```bash
+openssl genpkey -propquery '?provider=pkcs11' -algorithm ML-DSA-65 -pkeyopt pkcs11_uri:pkcs11:object=mykey
+```
+
+```bash
+openssl pkeyutl -sign -inkey 'pkcs11:object=mykey;type=private' -rawin -in msg -out sig
+```
+
+The key is named by its `pkcs11:` URI; the PEM `genpkey` prints holds
+that URI, but `pkeyutl` did not load it from a file here.
 
 ## Proofs in Lean and Rocq (M7)
 

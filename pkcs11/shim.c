@@ -3,9 +3,9 @@
 
 ck_rv_t basis_p11_Initialize (void *init_args);
 ck_rv_t basis_p11_Finalize (void *reserved);
-static ck_rv_t stub_C_InitToken (ck_slot_id_t slot_id, unsigned char *pin, unsigned long pin_len, unsigned char *label) { return CKR_FUNCTION_NOT_SUPPORTED; }
-static ck_rv_t stub_C_InitPIN (ck_session_handle_t session, unsigned char *pin, unsigned long pin_len) { return CKR_FUNCTION_NOT_SUPPORTED; }
-static ck_rv_t stub_C_SetPIN (ck_session_handle_t session, unsigned char *old_pin, unsigned long old_len, unsigned char *new_pin, unsigned long new_len) { return CKR_FUNCTION_NOT_SUPPORTED; }
+ck_rv_t basis_p11_InitToken (ck_slot_id_t slot_id, unsigned char *pin, unsigned long pin_len, unsigned char *label);
+ck_rv_t basis_p11_InitPIN (ck_session_handle_t session, unsigned char *pin, unsigned long pin_len);
+ck_rv_t basis_p11_SetPIN (ck_session_handle_t session, unsigned char *old_pin, unsigned long old_len, unsigned char *new_pin, unsigned long new_len);
 ck_rv_t basis_p11_OpenSession (ck_slot_id_t slot_id, ck_flags_t flags, void *application, ck_notify_t notify, ck_session_handle_t *session);
 ck_rv_t basis_p11_CloseSession (ck_session_handle_t session);
 ck_rv_t basis_p11_CloseAllSessions (ck_slot_id_t slot_id);
@@ -38,14 +38,14 @@ static ck_rv_t stub_C_DigestKey (ck_session_handle_t session, ck_object_handle_t
 static ck_rv_t stub_C_DigestFinal (ck_session_handle_t session, unsigned char *digest, unsigned long *digest_len) { return CKR_FUNCTION_NOT_SUPPORTED; }
 ck_rv_t basis_p11_SignInit (ck_session_handle_t session, struct ck_mechanism *mechanism, ck_object_handle_t key);
 ck_rv_t basis_p11_Sign (ck_session_handle_t session, unsigned char *data, unsigned long data_len, unsigned char *signature, unsigned long *signature_len);
-static ck_rv_t stub_C_SignUpdate (ck_session_handle_t session, unsigned char *part, unsigned long part_len) { return CKR_FUNCTION_NOT_SUPPORTED; }
-static ck_rv_t stub_C_SignFinal (ck_session_handle_t session, unsigned char *signature, unsigned long *signature_len) { return CKR_FUNCTION_NOT_SUPPORTED; }
+ck_rv_t basis_p11_SignUpdate (ck_session_handle_t session, unsigned char *part, unsigned long part_len);
+ck_rv_t basis_p11_SignFinal (ck_session_handle_t session, unsigned char *signature, unsigned long *signature_len);
 static ck_rv_t stub_C_SignRecoverInit (ck_session_handle_t session, struct ck_mechanism *mechanism, ck_object_handle_t key) { return CKR_FUNCTION_NOT_SUPPORTED; }
 static ck_rv_t stub_C_SignRecover (ck_session_handle_t session, unsigned char *data, unsigned long data_len, unsigned char *signature, unsigned long *signature_len) { return CKR_FUNCTION_NOT_SUPPORTED; }
 ck_rv_t basis_p11_VerifyInit (ck_session_handle_t session, struct ck_mechanism *mechanism, ck_object_handle_t key);
 ck_rv_t basis_p11_Verify (ck_session_handle_t session, unsigned char *data, unsigned long data_len, unsigned char *signature, unsigned long signature_len);
-static ck_rv_t stub_C_VerifyUpdate (ck_session_handle_t session, unsigned char *part, unsigned long part_len) { return CKR_FUNCTION_NOT_SUPPORTED; }
-static ck_rv_t stub_C_VerifyFinal (ck_session_handle_t session, unsigned char *signature, unsigned long signature_len) { return CKR_FUNCTION_NOT_SUPPORTED; }
+ck_rv_t basis_p11_VerifyUpdate (ck_session_handle_t session, unsigned char *part, unsigned long part_len);
+ck_rv_t basis_p11_VerifyFinal (ck_session_handle_t session, unsigned char *signature, unsigned long signature_len);
 static ck_rv_t stub_C_VerifyRecoverInit (ck_session_handle_t session, struct ck_mechanism *mechanism, ck_object_handle_t key) { return CKR_FUNCTION_NOT_SUPPORTED; }
 static ck_rv_t stub_C_VerifyRecover (ck_session_handle_t session, unsigned char *signature, unsigned long signature_len, unsigned char *data, unsigned long *data_len) { return CKR_FUNCTION_NOT_SUPPORTED; }
 static ck_rv_t stub_C_DigestEncryptUpdate (ck_session_handle_t session, unsigned char *part, unsigned long part_len, unsigned char *encrypted_part, unsigned long *encrypted_part_len) { return CKR_FUNCTION_NOT_SUPPORTED; }
@@ -108,9 +108,9 @@ static struct ck_function_list list_2_40 = {
   own_C_GetTokenInfo,
   own_C_GetMechanismList,
   own_C_GetMechanismInfo,
-  stub_C_InitToken,
-  stub_C_InitPIN,
-  stub_C_SetPIN,
+  basis_p11_InitToken,
+  basis_p11_InitPIN,
+  basis_p11_SetPIN,
   basis_p11_OpenSession,
   basis_p11_CloseSession,
   basis_p11_CloseAllSessions,
@@ -143,14 +143,14 @@ static struct ck_function_list list_2_40 = {
   stub_C_DigestFinal,
   basis_p11_SignInit,
   basis_p11_Sign,
-  stub_C_SignUpdate,
-  stub_C_SignFinal,
+  basis_p11_SignUpdate,
+  basis_p11_SignFinal,
   stub_C_SignRecoverInit,
   stub_C_SignRecover,
   basis_p11_VerifyInit,
   basis_p11_Verify,
-  stub_C_VerifyUpdate,
-  stub_C_VerifyFinal,
+  basis_p11_VerifyUpdate,
+  basis_p11_VerifyFinal,
   stub_C_VerifyRecoverInit,
   stub_C_VerifyRecover,
   stub_C_DigestEncryptUpdate,
@@ -180,9 +180,9 @@ static struct ck_function_list_3_2 list_3_2 = {
   own_C_GetTokenInfo,
   own_C_GetMechanismList,
   own_C_GetMechanismInfo,
-  stub_C_InitToken,
-  stub_C_InitPIN,
-  stub_C_SetPIN,
+  basis_p11_InitToken,
+  basis_p11_InitPIN,
+  basis_p11_SetPIN,
   basis_p11_OpenSession,
   basis_p11_CloseSession,
   basis_p11_CloseAllSessions,
@@ -215,14 +215,14 @@ static struct ck_function_list_3_2 list_3_2 = {
   stub_C_DigestFinal,
   basis_p11_SignInit,
   basis_p11_Sign,
-  stub_C_SignUpdate,
-  stub_C_SignFinal,
+  basis_p11_SignUpdate,
+  basis_p11_SignFinal,
   stub_C_SignRecoverInit,
   stub_C_SignRecover,
   basis_p11_VerifyInit,
   basis_p11_Verify,
-  stub_C_VerifyUpdate,
-  stub_C_VerifyFinal,
+  basis_p11_VerifyUpdate,
+  basis_p11_VerifyFinal,
   stub_C_VerifyRecoverInit,
   stub_C_VerifyRecover,
   stub_C_DigestEncryptUpdate,

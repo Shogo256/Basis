@@ -17,4 +17,6 @@ ck_rv_t own_C_GetInterfaceList (struct ck_interface *interfaces_list, unsigned l
 ck_rv_t own_C_GetInterface (unsigned char *interface_name, struct ck_version *version, struct ck_interface **interface_, ck_flags_t flags);
 /* In Rust: whether C_Initialize has run. */
 int basis_p11_initialized (void);
+/* The token's flags; its label, 32 bytes, written to LABEL. */
+unsigned long basis_p11_token_info (unsigned char *label);
 #endif
