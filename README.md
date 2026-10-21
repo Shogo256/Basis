@@ -65,6 +65,7 @@ assert dsa.verify(pk, b"message", sig, b"context")
 | `tests/` | Layers 1 and 2: every kernel against the reference, the NTT's algebra, NIST's ACVP vectors, OpenSSL |
 | `basis/trace.py`, `basis/jaxcheck.py`, `check/` | Layer 3: the kernel, the interpreter, fixed point, the circuit (as written and fused) and JAX on every recorded ACVP call |
 | `formal/prove.py`, `check/src/bin/exhaust.rs` | Layer 4: the arithmetic's circuits proved by sby and bitwuzla (`--dsa`: ML-DSA's, 64 bits wide); `red24` over all 2^24 inputs |
+| `pkcs11/` | Both as a PKCS#11 3.2 module, `libbasis_pkcs11.so`: a soft token on the Rust host, to be replaced by the hardware behind the same interface |
 | `ct/` | Layer 5: the constant-time lint and code audit, and a dudect-style timing test; `host_audit.py`, the Rust host's division audit |
 | `check/src/bin/synth.rs` | Area and clock of a kernel's circuit on an ECP5 (Yosys, nextpnr) |
 | `vectors/acvp/` | NIST's ACVP vectors for FIPS 203 and FIPS 204 (provenance and hashes in `vectors/README.md`) |
@@ -111,6 +112,10 @@ over to ML-KEM's single-precision ones.
 
 ```bash
 cd host && cargo test --release && target/release/bench && target/release/dudect
+```
+
+```bash
+cd pkcs11 && cargo build --release && cd .. && python3 -m unittest tests.test_pkcs11
 ```
 
 ## Scope
@@ -474,6 +479,50 @@ instrumented build). With it, Sign is level with OpenSSL's (0.96–1.08
 times), KeyGen and Verify 1.1–1.4 times. (On battery, at
 the `powersave` governor's 0.8 GHz and before the gather, the Rust host took
 1.3 to 1.8 times OpenSSL's, which ran alongside it.)
+
+## PKCS#11 module
+
+`pkcs11/` is ML-KEM and ML-DSA behind PKCS#11 3.2, the interface HSMs and
+smart cards give applications, so that one written against it runs on
+Basis now and on the hardware later with no change but the module it
+loads. It is a soft token: one slot, keys in the process's memory, the
+operations those of the Rust host.
+
+- Key pairs with `CKM_ML_KEM_KEY_PAIR_GEN` and `CKM_ML_DSA_KEY_PAIR_GEN`,
+  the parameter set from `CKA_PARAMETER_SET` (all six).
+- `C_EncapsulateKey` / `C_DecapsulateKey` with `CKM_ML_KEM`; the shared
+  secret comes back as a 32-byte `CKK_GENERIC_SECRET` object.
+- `C_Sign` / `C_Verify` with `CKM_ML_DSA` (pure ML-DSA), with a context
+  string and hedged or deterministic signing through
+  `CK_SIGN_ADDITIONAL_CONTEXT`.
+- `C_CreateObject` imports a key in its FIPS 203 or 204 encoding;
+  `C_GetAttributeValue`, `C_FindObjects*`, `C_DestroyObject`,
+  `C_GenerateRandom`. A private key is sensitive and not extractable unless
+  its template says otherwise.
+- The 3.2 and 2.40 interfaces through `C_GetInterface`, and
+  `C_GetFunctionList`; what it does not do returns
+  `CKR_FUNCTION_NOT_SUPPORTED`.
+
+Not yet: nothing persists (a token object lives until `C_Finalize`), there
+is no PIN (`C_Login` succeeds and changes nothing), and one operation runs
+per session at a time, under one lock.
+
+The C side, the function list in the header's own types and its 104
+entries, is written from the header by `gen_shim.py`, which also writes
+the Rust constants and a file of `_Static_assert`s that fails to compile if
+any of them differs from the header. It is built against p11-kit's
+`pkcs11.h` (`PKCS11_INCLUDE` names another). p11-kit's header passes
+`C_DecapsulateKey`'s ciphertext length by pointer, not by value as the
+standard does; the module takes either (a value up to 2^16 is a length; above it, a pointer).
+
+`tests/test_pkcs11.py` builds the module and a C application written
+against the header alone (`pkcs11/tests/client.c`), which loads it with
+`dlopen` and runs 92 checks over the six parameter sets: key pairs, both
+KEM directions with the shared secrets compared, signing and verifying with
+and without a context, tampering, import, finding by label, and the end of
+session objects. OpenSSL 3.5 is the other party: it encapsulates to the
+token's ML-KEM key (the token decapsulates and the secrets agree) and
+verifies the token's ML-DSA signatures with their context.
 
 ## Proofs in Lean and Rocq (M7)
 

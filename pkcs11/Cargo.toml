@@ -1,0 +1,24 @@
+[package]
+name = "basis-pkcs11"
+version = "0.1.0"
+edition = "2021"
+description = "Basis's ML-KEM and ML-DSA as a PKCS#11 3.2 module (a soft token)"
+license = "AGPL-3.0-only"
+publish = false
+
+# A shared library a PKCS#11 application loads: libbasis_pkcs11.so. Its
+# C face (shim.c, own.c) is written from the PKCS#11 3.2 header by
+# gen_shim.py; the keys and operations are here, on the basis crate.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+basis = { path = "../host" }
+getrandom = "0.2"
+zeroize = "1.8"
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+debug = 1
