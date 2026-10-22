@@ -22,6 +22,8 @@ In scope:
   input, including malformed keys, ciphertexts and signatures.
 - Memory safety, panics or crashes reachable through the `basis` crate's API
   or the PKCS#11 module's functions.
+- Timing: any running time, branch or memory access that depends on a
+  secret (a key, a shared secret, the signer's randomness).
 - The PKCS#11 module's protection of keys: access to private objects without
   the user's PIN, keys readable from the token directory without a PIN,
   keys or PINs that survive their destruction or replacement.
@@ -31,10 +33,16 @@ In scope:
 - Basis has not had an independent security audit.
 - Basis is not validated under FIPS 140-3 or any other certification
   programme.
-- Resistance to side-channel attacks (timing, power, electromagnetic) is
-  outside Basis's scope. The kernels are compiled with `rhoc
-  --constant-time`, but side-channel protection is provided by the hardware
-  or the system Basis is integrated into.
+- Timing side channels are in Basis's scope. The kernels are compiled with
+  `rhoc --constant-time`, which refuses a program that divides by a
+  non-constant, branches on data or reads at a data-dependent position;
+  `ct/audit.py` checks the compiled kernels' machine code, in which no
+  division instruction remains, and `ct/host_audit.py` the Rust host's,
+  which has none on any path that handles a secret. Comparisons of secret
+  values use constant-time operations (`subtle`).
+- Physical side channels (power, electromagnetic emanation, fault
+  injection) are the concern of the hardware or system Basis is integrated
+  into.
 - The PKCS#11 module is a software token. Token objects are stored in the
   token directory, private and secret keys encrypted under a master key that
   is wrapped under the officer's and the user's PIN (Argon2id,

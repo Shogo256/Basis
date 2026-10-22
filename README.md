@@ -216,6 +216,17 @@ The TLA+ model of the token (TLC from `nix shell nixpkgs#tlaplus`):
 (cd formal/tla && tlc -deadlock -config Token_TRUE.cfg Token.tla)
 ```
 
+Constant time: the kernels' compilation rules and machine code, and the
+Rust host's secret paths:
+
+```bash
+python3 ct/audit.py
+```
+
+```bash
+python3 ct/host_audit.py
+```
+
 Undefined behaviour in the PKCS#11 module's pointer handling, under Miri:
 
 ```bash
