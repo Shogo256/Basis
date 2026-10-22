@@ -1,0 +1,55 @@
+# The checks that take hours, weekly and on demand: layer 3 with the
+# circuits as written and fused (Verilator), the circuits' arithmetic
+# proved by SymbiYosys, and Z3's direct proofs that the kernels' floating
+# point computes the integers (formal/z3/exact.py; the bounds and every-
+# input checks run in ci.yml). Timing (ct/dudect.py) is measured on a quiet
+# machine instead: shared runners are too noisy for it.
+name: Heavy checks
+
+on:
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RHO_REPOSITORY: Shogo256/Rho_Lang
+  RHO_COMMIT: 9012edbb2ede1da4e17f3fe4aea3969a2b0b70e8
+
+jobs:
+  heavy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        check:
+          - layer3-circuits
+          - circuit-proofs
+          - z3-direct
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Basis
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.RHO_REPOSITORY }}
+          ref: ${{ env.RHO_COMMIT }}
+          path: Rho_Lang
+      - uses: cachix/install-nix-action@v31
+      - name: Build rhoc
+        working-directory: Basis
+        run: nix develop .#ci -c bash -c 'cd ../Rho_Lang && cargo build --release'
+      - name: Fetch crates
+        working-directory: Basis
+        run: nix develop .#ci -c scripts/ci.sh fetch
+      - name: ${{ matrix.check }}
+        working-directory: Basis
+        run: |
+          case "${{ matrix.check }}" in
+            layer3-circuits) nix develop .#ci -c scripts/layer3.sh ;;
+            circuit-proofs) nix develop .#ci -c bash -c 'python3 formal/prove.py && python3 formal/prove.py --dsa' ;;
+            z3-direct) nix develop .#ci -c python3 formal/z3/exact.py --z3-timeout 60 --timeout 3600 ;;
+          esac

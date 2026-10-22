@@ -7,3 +7,11 @@ __pycache__/
 /pkcs11/target/
 /.claude/
 /formal/tla/states/
+/host/kernels/
+/host/LICENSE
+/rustls/target/
+/formal/rocq/*.vo
+/formal/rocq/*.vok
+/formal/rocq/*.vos
+/formal/rocq/*.glob
+/formal/rocq/.*.aux

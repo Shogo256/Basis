@@ -1,0 +1,65 @@
+# The checks that run in minutes, on every push and pull request: the
+# crate's and the module's tests and clippy, the Python tests (reference,
+# ACVP, OpenSSL, PKCS#11, Z3, TLC), layer 3, the Lean and Rocq proofs, the
+# constant-time audits (scripts/ci.sh); and Miri on the module's pointer
+# handling. The checks that take hours are in heavy.yml.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The ρ that Basis is tested with (README, "Building").
+  RHO_REPOSITORY: Shogo256/Rho_Lang
+  RHO_COMMIT: 9012edbb2ede1da4e17f3fe4aea3969a2b0b70e8
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Basis
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.RHO_REPOSITORY }}
+          ref: ${{ env.RHO_COMMIT }}
+          path: Rho_Lang
+      - uses: cachix/install-nix-action@v31
+      - name: Build rhoc
+        working-directory: Basis
+        run: nix develop .#ci -c bash -c 'cd ../Rho_Lang && cargo build --release'
+      - name: Checks
+        working-directory: Basis
+        run: nix develop .#ci -c scripts/ci.sh
+
+  miri:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Basis
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.RHO_REPOSITORY }}
+          ref: ${{ env.RHO_COMMIT }}
+          path: Rho_Lang
+      - uses: cachix/install-nix-action@v31
+      - name: Nightly toolchain with Miri
+        run: rustup toolchain install nightly --profile minimal --component miri,rust-src
+      - name: Build rhoc
+        working-directory: Basis
+        run: nix develop .#ci -c bash -c 'cd ../Rho_Lang && cargo build --release'
+      - name: Miri
+        working-directory: Basis/pkcs11
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
+        # rustup's cargo, not the shell's, so that +nightly selects Miri's.
+        run: nix develop ..#ci -c bash -c '$HOME/.cargo/bin/cargo +nightly miri test --release --lib pointer_paths'

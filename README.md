@@ -12,6 +12,9 @@ available to applications as a PKCS#11 3.2 module.
 - **ML-DSA**: ML-DSA-44, -65 and -87: key generation, signing (hedged or
   deterministic, with a context string, pure or pre-hashed) and
   verification.
+- **rustls provider** (`basis-rustls`): TLS 1.3 with `X25519MLKEM768` and
+  `MLKEM768` key exchange and ML-DSA certificates and handshake signatures;
+  interoperates with OpenSSL 3.5 both ways.
 - **PKCS#11 3.2 module** (`libbasis_pkcs11.so`): a token with persistent,
   PIN-protected keys; key pair generation, `C_EncapsulateKey`,
   `C_DecapsulateKey`, `C_Sign` and `C_Verify` (single and multi-part). Works
@@ -33,6 +36,7 @@ Security reports and the security properties: see [SECURITY.md](SECURITY.md).
 | `kernels/` | The arithmetic in ρ: `mlkem.rho`, `mldsa.rho` |
 | `host/` | The `basis` Rust crate: ML-KEM and ML-DSA on the compiled kernels |
 | `pkcs11/` | The PKCS#11 3.2 module and the `basis-token` tool |
+| `rustls/` | The rustls crypto provider |
 | `basis/` | The Python verification host and the FIPS 203/204 reference transcriptions |
 | `check/` | Cross-checks of kernel, interpreter, fixed point, circuit and JAX |
 | `formal/` | Lean and Rocq proofs, circuit proofs (`prove.py`), Z3 (`z3/`), TLA+ (`tla/`) |
@@ -97,6 +101,27 @@ assert!(dsa.verify(&pk, b"message", &sig, b"context"));
 
 `sign_deterministic`, `sign_prehashed` and `verify_prehashed` give the other
 signing modes; secret keys are zeroized when dropped.
+
+## Using the rustls provider
+
+```toml
+[dependencies]
+basis-rustls = { path = "../Basis/rustls" }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+```
+
+```rust
+let provider = std::sync::Arc::new(basis_rustls::provider());
+let config = rustls::ClientConfig::builder_with_provider(provider)
+    .with_protocol_versions(&[&rustls::version::TLS13])?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+```
+
+The provider offers `X25519MLKEM768` and `MLKEM768` first, then ring's
+classical groups; it verifies ML-DSA-44, -65 and -87 certificates and
+signatures, and loads ML-DSA private keys in PKCS#8 (as OpenSSL writes
+them) for `with_single_cert`. AEADs, hashes and classical keys are ring's.
 
 ## Using the PKCS#11 module
 
@@ -169,6 +194,12 @@ ML-KEM keys work the same way (`-algorithm ML-KEM-768`;
 
 ## Testing and verification
 
+Every check CI runs (`.github/workflows/ci.yml`), in the shell it uses:
+
+```bash
+nix develop path:.#ci -c scripts/ci.sh
+```
+
 In the development shell, from the repository root:
 
 ```bash
@@ -181,6 +212,10 @@ python3 -m unittest discover -s tests -t .
 
 ```bash
 (cd pkcs11 && cargo test --release)
+```
+
+```bash
+(cd rustls && cargo test --release)
 ```
 
 The kernel, the interpreter, fixed point and JAX on every recorded ACVP

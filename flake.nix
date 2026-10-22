@@ -11,6 +11,10 @@
       pkgs = import nixpkgs { inherit system; };
     in {
       # The package list stays in shell.nix; this flake only pins nixpkgs.
-      devShells.${system}.default = import ./shell.nix { inherit pkgs; };
+      devShells.${system} = {
+        default = import ./shell.nix { inherit pkgs; };
+        # What the checks need alone (scripts/ci.sh, .github/workflows/).
+        ci = import ./ci.nix { inherit pkgs; };
+      };
     };
 }
