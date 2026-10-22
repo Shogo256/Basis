@@ -347,6 +347,32 @@ int main (int argc, char **argv)
   CHECK (rv == CKR_USER_NOT_LOGGED_IN, "the officer's old master key does not become the user's (rv 0x%lx)", rv);
   rv = f->C_Login (s3, CKU_USER, PIN ("user-pin-3"));
   CHECK (rv == CKR_OK && count (s3, NULL, 0, NULL) == 0, "and the token is as the last initialisation left it (rv 0x%lx)", rv);
+  /* Wrong PINs: counted, told in the token's flags, five in a row lock the
+     user out, and the officer lets them back in with a new PIN. */
+  CHECK (RV (f->C_Logout (s3)), "C_Logout");
+  for (int i = 0; i < 4; i++) f->C_Login (s3, CKU_USER, PIN ("wrong-pin"));
+  f->C_GetTokenInfo (slots[0], &ti);
+  CHECK ((ti.flags & CKF_USER_PIN_COUNT_LOW) && (ti.flags & CKF_USER_PIN_FINAL_TRY) && !(ti.flags & CKF_USER_PIN_LOCKED),
+         "four wrong PINs: the count is low, one try left");
+  CHECK (RV (f->C_Login (s3, CKU_USER, PIN ("user-pin-3"))) && RV (f->C_Logout (s3)), "the right one still logs in");
+  f->C_GetTokenInfo (slots[0], &ti);
+  CHECK (!(ti.flags & (CKF_USER_PIN_COUNT_LOW | CKF_USER_PIN_FINAL_TRY | CKF_USER_PIN_LOCKED)), "and clears the count");
+  for (int i = 0; i < 5; i++) rv = f->C_Login (s3, CKU_USER, PIN ("wrong-pin"));
+  CHECK (rv == CKR_PIN_INCORRECT, "the fifth wrong PIN is incorrect (rv 0x%lx)", rv);
+  rv = f->C_Login (s3, CKU_USER, PIN ("user-pin-3"));
+  CHECK (rv == CKR_PIN_LOCKED, "then even the right PIN is locked out (rv 0x%lx)", rv);
+  rv = f->C_SetPIN (s3, PIN ("user-pin-3"), PIN ("user-pin-9"));
+  CHECK (rv == CKR_PIN_LOCKED, "and C_SetPIN cannot get round it (rv 0x%lx)", rv);
+  f->C_GetTokenInfo (slots[0], &ti);
+  CHECK (ti.flags & CKF_USER_PIN_LOCKED, "the token says the user's PIN is locked");
+  CHECK (RV (f->C_Login (s3, CKU_SO, PIN (SO_PIN))) && RV (f->C_InitPIN (s3, PIN ("user-pin-5"))) && RV (f->C_Logout (s3)),
+         "the officer sets a new user PIN");
+  CHECK (RV (f->C_Login (s3, CKU_USER, PIN ("user-pin-5"))), "which logs in");
+  rv = f->C_SetPIN (s3, PIN ("wrong-pin"), PIN ("user-pin-6"));
+  CHECK (rv == CKR_PIN_INCORRECT, "a wrong old PIN to C_SetPIN is refused (rv 0x%lx)", rv);
+  f->C_GetTokenInfo (slots[0], &ti);
+  CHECK (ti.flags & CKF_USER_PIN_COUNT_LOW, "and counted");
+
   rv = f->C_InitToken (slots[0], PIN (SO_PIN), lab);
   CHECK (rv == CKR_SESSION_EXISTS, "no C_InitToken while a session is open (rv 0x%lx)", rv);
   CHECK (RV (f->C_Finalize (NULL)), "C_Finalize");

@@ -46,6 +46,11 @@ In scope:
 - The PKCS#11 module is a software token. Token objects are stored in the
   token directory, private and secret keys encrypted under a master key that
   is wrapped under the officer's and the user's PIN (Argon2id,
-  ChaCha20-Poly1305). While the user is logged in, the master key and the
-  keys in use are in the process's memory. Hardware-backed key protection is
+  ChaCha20-Poly1305). Five wrong user PINs in a row lock the user's PIN
+  until the officer sets a new one with `C_InitPIN`; ten wrong officer PINs
+  lock the officer's. The counts are kept in the token record, so they
+  limit guessing through the module; against a copy of the token
+  directory, the PINs are protected by Argon2id's cost. While the user is
+  logged in, the master key and the keys in use are in the process's
+  memory. Hardware-backed key protection is
   provided by a hardware token implementing the same PKCS#11 interface.

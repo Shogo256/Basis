@@ -15,10 +15,14 @@
 (* uses a stored key, a process checks under the lock that the record's   *)
 (* master key is the one it holds (else its login is over) and that the   *)
 (* key's file is still there.                                             *)
+(*                                                                         *)
+(* The user's wrong PINs are counted in the record (Tries in a row lock     *)
+(* the PIN); without the lock, the count is read and written back in two   *)
+(* steps as well.                                                          *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Procs, SoPins, UserPins, MaxEpoch, MaxId, Locked
+CONSTANTS Procs, SoPins, UserPins, MaxEpoch, MaxId, Locked, Tries
 
 None == "none"
 Pins == SoPins \cup UserPins
@@ -36,11 +40,14 @@ VARIABLES
     held,       \* per process: the stored private keys it has loaded (ids)
     pc, tmp,    \* per process: a read-then-write under way
     expSo, expUser, \* ghost: the PINs as the last completed change set them
-    staleUse    \* ghost: a key was used after its file was gone
+    staleUse,   \* ghost: a key was used after its file was gone
+    ufails,     \* the record's count of the user's wrong PINs in a row
+    gfails      \* ghost: the wrong PINs tried since the count was last cleared
 
 proc == <<sess, login, mkey, held, pc, tmp>>
 disk == <<rec, files, nextEpoch, nextId>>
-ghost == <<expSo, expUser, staleUse>>
+count == <<ufails, gfails>>
+ghost == <<expSo, expUser, staleUse, ufails, gfails>>
 vars == <<disk, proc, ghost>>
 
 Init ==
@@ -49,6 +56,7 @@ Init ==
     /\ mkey = [p \in Procs |-> 0] /\ held = [p \in Procs |-> {}]
     /\ pc = [p \in Procs |-> "idle"] /\ tmp = [p \in Procs |-> None]
     /\ expSo = None /\ expUser = None /\ staleUse = FALSE
+    /\ ufails = 0 /\ gfails = 0
 
 Idle(p) == pc[p] = "idle"
 Ids == {f.id : f \in files}
@@ -80,13 +88,16 @@ Close(p) ==
 \* login loads the private keys sealed under it (sync()).
 Login(p, who, pin) ==
     /\ Idle(p) /\ sess[p] /\ login[p] = None /\ rec # NoRec
+    /\ who = "user" => ufails < Tries
     /\ LET w == IF who = "so" THEN rec.so ELSE rec.user
        IN /\ w.pin # None /\ w.pin = pin
           /\ login' = [login EXCEPT ![p] = who]
           /\ mkey' = [mkey EXCEPT ![p] = w.key]
           /\ held' = [held EXCEPT ![p] =
                 IF who = "user" THEN {f.id : f \in {g \in files : g.priv /\ g.key = w.key}} ELSE {}]
-    /\ UNCHANGED <<disk, sess, pc, tmp, ghost>>
+    \* A right PIN clears the count.
+    /\ IF who = "user" THEN ufails' = 0 /\ gfails' = 0 ELSE UNCHANGED count
+    /\ UNCHANGED <<disk, sess, pc, tmp, expSo, expUser, staleUse>>
 
 Logout(p) ==
     /\ Idle(p) /\ login[p] # None /\ LoggedOut(p)
@@ -104,9 +115,10 @@ InitTokenCheck(p, pin) ==
        THEN /\ rec' = [epoch |-> nextEpoch, so |-> Wrap(pin, nextEpoch), user |-> NoWrap]
             /\ files' = {} /\ nextEpoch' = nextEpoch + 1
             /\ expSo' = pin /\ expUser' = None
+            /\ ufails' = 0 /\ gfails' = 0
             /\ UNCHANGED <<pc, tmp>>
        ELSE /\ pc' = [pc EXCEPT ![p] = "inittoken"] /\ tmp' = [tmp EXCEPT ![p] = pin]
-            /\ UNCHANGED <<rec, files, nextEpoch, expSo, expUser>>
+            /\ UNCHANGED <<rec, files, nextEpoch, expSo, expUser>> /\ UNCHANGED count
     /\ UNCHANGED <<nextId, sess, login, mkey, held, staleUse>>
 
 InitTokenWrite(p) ==
@@ -114,6 +126,7 @@ InitTokenWrite(p) ==
     /\ rec' = [epoch |-> nextEpoch, so |-> Wrap(tmp[p], nextEpoch), user |-> NoWrap]
     /\ files' = {} /\ nextEpoch' = nextEpoch + 1
     /\ expSo' = tmp[p] /\ expUser' = None
+    /\ ufails' = 0 /\ gfails' = 0
     /\ pc' = [pc EXCEPT ![p] = "idle"] /\ tmp' = [tmp EXCEPT ![p] = None]
     /\ UNCHANGED <<nextId, sess, login, mkey, held, staleUse>>
 
@@ -122,13 +135,13 @@ InitTokenWrite(p) ==
 InitPinRead(p, pin) ==
     /\ Idle(p) /\ sess[p] /\ login[p] = "so" /\ rec # NoRec
     /\ IF Stale(p)
-       THEN LoggedOut(p) /\ UNCHANGED <<rec, pc, tmp, expUser>>
+       THEN LoggedOut(p) /\ UNCHANGED <<rec, pc, tmp, expUser>> /\ UNCHANGED count
        ELSE LET new == [rec EXCEPT !.user = Wrap(pin, mkey[p])]
             IN /\ IF Locked
-                  THEN rec' = new /\ expUser' = pin /\ UNCHANGED <<pc, tmp>>
+                  THEN rec' = new /\ expUser' = pin /\ ufails' = 0 /\ gfails' = 0 /\ UNCHANGED <<pc, tmp>>
                   ELSE /\ pc' = [pc EXCEPT ![p] = "write"]
                        /\ tmp' = [tmp EXCEPT ![p] = [r |-> new, so |-> FALSE, pin |-> pin]]
-                       /\ UNCHANGED <<rec, expUser>>
+                       /\ UNCHANGED <<rec, expUser>> /\ UNCHANGED count
                /\ UNCHANGED <<login, mkey, held>>
     /\ UNCHANGED <<files, nextEpoch, nextId, sess, expSo, staleUse>>
 
@@ -144,12 +157,12 @@ SetPinRead(p, old, new) ==
                              ELSE [rec EXCEPT !.user = Wrap(new, w.key)]
              IN IF Locked
                 THEN /\ rec' = r
-                     /\ IF so THEN expSo' = new /\ UNCHANGED expUser
-                              ELSE expUser' = new /\ UNCHANGED expSo
+                     /\ IF so THEN expSo' = new /\ UNCHANGED expUser /\ UNCHANGED count
+                              ELSE expUser' = new /\ UNCHANGED expSo /\ ufails' = 0 /\ gfails' = 0
                      /\ UNCHANGED <<pc, tmp>>
                 ELSE /\ pc' = [pc EXCEPT ![p] = "write"]
                      /\ tmp' = [tmp EXCEPT ![p] = [r |-> r, so |-> so, pin |-> new]]
-                     /\ UNCHANGED <<rec, expSo, expUser>>
+                     /\ UNCHANGED <<rec, expSo, expUser>> /\ UNCHANGED count
     /\ UNCHANGED <<files, nextEpoch, nextId, sess, login, mkey, held, staleUse>>
 
 \* The write that ends C_InitPIN or C_SetPIN: the record as it was read,
@@ -157,8 +170,8 @@ SetPinRead(p, old, new) ==
 RecordWrite(p) ==
     /\ pc[p] = "write"
     /\ rec' = tmp[p].r
-    /\ IF tmp[p].so THEN expSo' = tmp[p].pin /\ UNCHANGED expUser
-                    ELSE expUser' = tmp[p].pin /\ UNCHANGED expSo
+    /\ IF tmp[p].so THEN expSo' = tmp[p].pin /\ UNCHANGED expUser /\ UNCHANGED count
+                    ELSE expUser' = tmp[p].pin /\ UNCHANGED expSo /\ ufails' = 0 /\ gfails' = 0
     /\ pc' = [pc EXCEPT ![p] = "idle"] /\ tmp' = [tmp EXCEPT ![p] = None]
     /\ UNCHANGED <<files, nextEpoch, nextId, sess, login, mkey, held, staleUse>>
 
@@ -194,7 +207,23 @@ Use(p, id) ==
             /\ UNCHANGED staleUse
        ELSE /\ staleUse' = (staleUse \/ id \notin Ids)
             /\ UNCHANGED <<login, mkey, held>>
-    /\ UNCHANGED <<disk, sess, pc, tmp, expSo, expUser>>
+    /\ UNCHANGED <<disk, sess, pc, tmp, expSo, expUser>> /\ UNCHANGED count
+
+\* A wrong user PIN to C_Login or C_SetPIN: counted, unless the PIN is
+\* already locked (then it is not tried). Without the lock, the count is
+\* read here and written back by FailWrite.
+WrongPin(p) ==
+    /\ Idle(p) /\ sess[p] /\ rec # NoRec /\ rec.user.pin # None /\ ufails < Tries
+    /\ IF Locked
+       THEN ufails' = ufails + 1 /\ gfails' = gfails + 1 /\ UNCHANGED <<pc, tmp>>
+       ELSE pc' = [pc EXCEPT ![p] = "fail"] /\ tmp' = [tmp EXCEPT ![p] = ufails] /\ UNCHANGED count
+    /\ UNCHANGED <<disk, sess, login, mkey, held, expSo, expUser, staleUse>>
+
+FailWrite(p) ==
+    /\ pc[p] = "fail"
+    /\ ufails' = tmp[p] + 1 /\ gfails' = gfails + 1
+    /\ pc' = [pc EXCEPT ![p] = "idle"] /\ tmp' = [tmp EXCEPT ![p] = None]
+    /\ UNCHANGED <<disk, sess, login, mkey, held, expSo, expUser, staleUse>>
 
 Next ==
     \E p \in Procs :
@@ -208,6 +237,7 @@ Next ==
         \/ \E priv \in BOOLEAN : Put(p, priv)
         \/ \E f \in files : Destroy(p, f)
         \/ \E id \in held[p] : Use(p, id)
+        \/ WrongPin(p) \/ FailWrite(p)
 
 Spec == Init /\ [][Next]_vars
 
@@ -239,4 +269,8 @@ SealedUnderCurrentKey ==
 
 \* No key is used after it was destroyed, or the token initialised again.
 NoStaleUse == ~staleUse
+
+\* Every wrong PIN is counted: none lost to a concurrent count or a reset,
+\* so no more than Tries can be guessed before the PIN locks.
+FailsCounted == ufails = gfails
 =============================================================================

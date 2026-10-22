@@ -110,6 +110,9 @@ user's PIN (read from standard input, one per line):
 printf '%s\n%s\n' "$SO_PIN" "$USER_PIN" | pkcs11/target/release/basis-token init mytoken
 ```
 
+Five wrong user PINs in a row lock the user's PIN; the security officer
+unlocks it by setting a new one (`C_InitPIN`).
+
 List the stored keys (`--login` reads the user's PIN and includes private
 keys):
 

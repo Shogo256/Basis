@@ -177,6 +177,11 @@ struct State {
 
 const MIN_PIN: usize = 4;
 const MAX_PIN: usize = 255;
+/// Wrong PINs in a row before each is locked: the user's (the officer
+/// unlocks it with C_InitPIN), the officer's (initialise the token's
+/// directory afresh).
+const USER_TRIES: u8 = 5;
+const SO_TRIES: u8 = 10;
 
 impl State {
     fn new() -> State {
@@ -623,6 +628,29 @@ pub unsafe extern "C" fn basis_p11_GetSessionInfo(session: Handle, info: *mut Se
     })
 }
 
+/// With the directory locked: `pin` tried against `who`'s wrap in the
+/// record. A wrong PIN is counted, a right one clears the count, and a PIN
+/// locked by its count is not tried at all. The record and the master key.
+fn try_pin(s: &State, who: c_ulong, pin: &[u8]) -> Result<(Token, MasterKey), Rv> {
+    let mut token = s.token()?.ok_or(CKR_USER_PIN_NOT_INITIALIZED)?;
+    let (fails, tries) = if who == CKU_SO { (token.so_fails, SO_TRIES) } else { (token.user_fails, USER_TRIES) };
+    if fails >= tries {
+        return Err(CKR_PIN_LOCKED);
+    }
+    let wrap = if who == CKU_SO { Some(&token.so) } else { token.user.as_ref() };
+    let wrap = wrap.ok_or(CKR_USER_PIN_NOT_INITIALIZED)?;
+    let master = wrap.unwrap(pin);
+    let count = if who == CKU_SO { &mut token.so_fails } else { &mut token.user_fails };
+    let before = *count;
+    *count = if master.is_some() { 0 } else { before + 1 };
+    if *count != before {
+        s.store.write_token(&token).map_err(|_| CKR_DEVICE_ERROR)?;
+    }
+    // The attempt that uses the last try is still only incorrect; the
+    // next finds the PIN locked.
+    master.map(|m| (token, m)).ok_or(CKR_PIN_INCORRECT)
+}
+
 /// A PIN as the caller passed it.
 ///
 /// # Safety
@@ -656,14 +684,11 @@ pub unsafe extern "C" fn basis_p11_Login(session: Handle, user: c_ulong, pin_: *
             None => {}
         }
         let pin = tri!(unsafe { pin(pin_, pin_len) });
-        let Some(token) = tri!(s.token()) else { return CKR_USER_PIN_NOT_INITIALIZED };
-        let wrap = if user == CKU_SO {
-            token.so
-        } else {
-            let Some(w) = token.user else { return CKR_USER_PIN_NOT_INITIALIZED };
-            w
+        let tried = {
+            let _lock = tri!(s.lock());
+            try_pin(s, user, pin)
         };
-        let Some(master) = wrap.unwrap(pin) else { return CKR_PIN_INCORRECT };
+        let (token, master) = tri!(tried);
         s.login = Some(user);
         s.master = Some(master);
         s.epoch = Some(token.epoch);
@@ -718,17 +743,16 @@ pub unsafe extern "C" fn basis_p11_InitToken(slot: c_ulong, so_pin: *mut c_uchar
         // Checked, cleared and written under the lock: another process's
         // change in between would be undone.
         let _lock = tri!(s.lock());
-        if let Some(old) = tri!(s.token()) {
-            if old.so.unwrap(pin).is_none() {
-                return CKR_PIN_INCORRECT;
-            }
+        if tri!(s.token()).is_some() {
+            tri!(try_pin(s, CKU_SO, pin));
         }
         let master = Zeroizing::new(tri!(store::random::<32>().map_err(|_| CKR_FUNCTION_FAILED)));
         let so = tri!(Wrap::new(&master, pin).map_err(|_| CKR_FUNCTION_FAILED));
         // SAFETY: a label is 32 bytes, blank-padded.
         let label: [u8; 32] = unsafe { std::slice::from_raw_parts(label, 32) }.try_into().unwrap();
         let epoch = tri!(store::random::<16>().map_err(|_| CKR_FUNCTION_FAILED));
-        if s.store.clear().and_then(|_| s.store.write_token(&Token { label, epoch, so, user: None })).is_err() {
+        let fresh = Token { label, epoch, so_fails: 0, user_fails: 0, so, user: None };
+        if s.store.clear().and_then(|_| s.store.write_token(&fresh)).is_err() {
             return CKR_DEVICE_ERROR;
         }
         s.objects.retain(|_, o| o.file.is_none());
@@ -757,6 +781,8 @@ pub unsafe extern "C" fn basis_p11_InitPIN(session: Handle, pin_: *mut c_uchar, 
         let Some(mut token) = tri!(s.token()) else { return CKR_USER_PIN_NOT_INITIALIZED };
         let master = s.master.as_ref().unwrap();
         token.user = Some(tri!(Wrap::new(master, pin).map_err(|_| CKR_FUNCTION_FAILED)));
+        // A new PIN, a new count: this is how a locked user is let back in.
+        token.user_fails = 0;
         if s.store.write_token(&token).is_err() {
             return CKR_DEVICE_ERROR;
         }
@@ -776,11 +802,10 @@ pub unsafe extern "C" fn basis_p11_SetPIN(session: Handle, old: *mut c_uchar, ol
         }
         let (old, new) = (tri!(unsafe { pin(old, old_len) }), tri!(unsafe { pin(new, new_len) }));
         let _lock = tri!(s.lock());
-        let Some(mut token) = tri!(s.token()) else { return CKR_USER_PIN_NOT_INITIALIZED };
         let so = s.login == Some(CKU_SO);
-        let wrap = if so { Some(&token.so) } else { token.user.as_ref() };
-        let Some(wrap) = wrap else { return CKR_USER_PIN_NOT_INITIALIZED };
-        let Some(master) = wrap.unwrap(old) else { return CKR_PIN_INCORRECT };
+        // The old PIN counts as a login would: else C_SetPIN would let a
+        // PIN be guessed without limit.
+        let (mut token, master) = tri!(try_pin(s, if so { CKU_SO } else { CKU_USER }, old));
         let w = tri!(Wrap::new(&master, new).map_err(|_| CKR_FUNCTION_FAILED));
         if so {
             token.so = w;
@@ -809,6 +834,14 @@ pub unsafe extern "C" fn basis_p11_token_info(label: *mut c_uchar) -> c_ulong {
         if t.user.is_some() {
             flags |= CKF_USER_PIN_INITIALIZED;
         }
+        let counted = |fails: u8, tries: u8, low: c_ulong, last: c_ulong, locked: c_ulong| match fails {
+            0 => 0,
+            f if f >= tries => locked,
+            f if f + 1 == tries => low | last,
+            _ => low,
+        };
+        flags |= counted(t.user_fails, USER_TRIES, CKF_USER_PIN_COUNT_LOW, CKF_USER_PIN_FINAL_TRY, CKF_USER_PIN_LOCKED);
+        flags |= counted(t.so_fails, SO_TRIES, CKF_SO_PIN_COUNT_LOW, CKF_SO_PIN_FINAL_TRY, CKF_SO_PIN_LOCKED);
         name = t.label;
     }
     std::ptr::copy_nonoverlapping(name.as_ptr(), label, 32);

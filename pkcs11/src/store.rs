@@ -7,8 +7,9 @@
 //! `~/.local/share/basis-token`, holds
 //!
 //! - `token`: the label, the master key's epoch (a random name, new with
-//!   each C_InitToken), and the master key wrapped once under the security
-//!   officer's PIN and once under the user's;
+//!   each C_InitToken), the failed PIN attempts of each in a row, and the
+//!   master key wrapped once under the security officer's PIN and once
+//!   under the user's;
 //! - `objects/NAME`: one token object each, its attributes in the clear
 //!   for a public key, sealed under the master key otherwise.
 //!
@@ -32,7 +33,9 @@ use zeroize::Zeroizing;
 
 pub type MasterKey = Zeroizing<[u8; 32]>;
 
-const TOKEN_MAGIC: &[u8] = b"BASIS-TOKEN-2\n";
+const TOKEN_MAGIC: &[u8] = b"BASIS-TOKEN-3\n";
+/// A record from before the PIN counters, read with both at 0.
+const TOKEN_MAGIC_2: &[u8] = b"BASIS-TOKEN-2\n";
 const OBJECT_MAGIC: &[u8] = b"BASIS-OBJECT-1\n";
 const ARGON2_M_KIB: u32 = 19 * 1024;
 const ARGON2_T: u32 = 2;
@@ -57,6 +60,9 @@ pub struct Token {
     pub label: [u8; 32],
     /// Which master key this is: a new one with each C_InitToken.
     pub epoch: [u8; 16],
+    /// Wrong PINs given in a row, the officer's and the user's.
+    pub so_fails: u8,
+    pub user_fails: u8,
     pub so: Wrap,
     pub user: Option<Wrap>,
 }
@@ -137,6 +143,8 @@ impl Token {
         let mut b = TOKEN_MAGIC.to_vec();
         b.extend_from_slice(&self.label);
         b.extend_from_slice(&self.epoch);
+        b.push(self.so_fails);
+        b.push(self.user_fails);
         b.extend_from_slice(&self.so.bytes());
         match &self.user {
             Some(w) => {
@@ -149,20 +157,25 @@ impl Token {
     }
 
     fn parse(b: &[u8]) -> Option<Token> {
-        let b = b.strip_prefix(TOKEN_MAGIC)?;
-        if b.len() < 48 + WRAP_LEN + 1 {
+        let (b, counted) = match b.strip_prefix(TOKEN_MAGIC) {
+            Some(b) => (b, true),
+            None => (b.strip_prefix(TOKEN_MAGIC_2)?, false),
+        };
+        let head = if counted { 50 } else { 48 };
+        if b.len() < head + WRAP_LEN + 1 {
             return None;
         }
         let label = b[..32].try_into().unwrap();
         let epoch = b[32..48].try_into().unwrap();
-        let b = &b[16..];
+        let (so_fails, user_fails) = if counted { (b[48], b[49]) } else { (0, 0) };
+        let b = &b[head - 32..];
         let so = Wrap::parse(&b[32..32 + WRAP_LEN])?;
         let user = match b[32 + WRAP_LEN] {
             0 if b.len() == 33 + WRAP_LEN => None,
             1 => Some(Wrap::parse(&b[33 + WRAP_LEN..])?),
             _ => return None,
         };
-        Some(Token { label, epoch, so, user })
+        Some(Token { label, epoch, so_fails, user_fails, so, user })
     }
 }
 
@@ -355,10 +368,11 @@ mod tests {
                 w.t = 1;
                 w
             };
-            let t = Token { label, epoch, so: quick(b"so-pin"), user: user.then(|| quick(b"user-pin")) };
+            let t = Token { label, epoch, so_fails: 3, user_fails: 1, so: quick(b"so-pin"), user: user.then(|| quick(b"user-pin")) };
             let back = Token::parse(&t.bytes()).unwrap();
             prop_assert_eq!(back.label, label);
             prop_assert_eq!(back.epoch, epoch);
+            prop_assert_eq!((back.so_fails, back.user_fails), (3, 1));
             prop_assert_eq!(back.so.bytes(), t.so.bytes());
             prop_assert_eq!(back.user.map(|w| w.bytes()), t.user.map(|w| w.bytes()));
         }

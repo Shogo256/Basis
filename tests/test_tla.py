@@ -18,7 +18,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TLA = ROOT / "formal" / "tla"
 TLC = os.environ.get("TLC") or shutil.which("tlc")
-PROPERTIES = ["PinsAsLastSet", "WrapsOpenCurrentKey", "SealedUnderCurrentKey", "NoStaleUse"]
+PROPERTIES = ["PinsAsLastSet", "WrapsOpenCurrentKey", "SealedUnderCurrentKey", "NoStaleUse", "FailsCounted"]
 
 
 def tlc(config_text):
