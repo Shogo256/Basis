@@ -2,9 +2,15 @@
 name = "basis"
 version = "0.1.0"
 edition = "2021"
-description = "ML-KEM (FIPS 203) and ML-DSA (FIPS 204) with their arithmetic in ρ: the product host, in Rust"
+description = "ML-KEM (FIPS 203) and ML-DSA (FIPS 204), their arithmetic written in ρ and compiled to native vector kernels"
 license = "AGPL-3.0-only"
+readme = "README.md"
+keywords = ["ml-kem", "ml-dsa", "post-quantum", "fips-203", "fips-204"]
+categories = ["cryptography"]
+# The crate is published by scripts/package-crate.sh, which puts the ρ
+# sources inside it; set the name crates.io gives it there.
 publish = false
+include = ["src/**", "build.rs", "kernels/*.rho", "README.md", "LICENSE"]
 
 # The kernels are compiled by rhoc (build.rs) from ../kernels/mlkem.rho, as
 # basis/kernels.py compiles them, and linked in as static libraries;

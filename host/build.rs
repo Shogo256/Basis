@@ -55,9 +55,12 @@ fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("kernels");
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
-    let definitions_path = manifest.join("../kernels/mlkem.rho");
+    // The ρ sources: the repository's kernels/, or, in a package built by
+    // scripts/package-crate.sh, the copy inside the crate.
+    let sources = if manifest.join("kernels/mlkem.rho").is_file() { manifest.join("kernels") } else { manifest.join("../kernels") };
+    let definitions_path = sources.join("mlkem.rho");
     let definitions = std::fs::read_to_string(&definitions_path).unwrap();
-    let dsa_path = manifest.join("../kernels/mldsa.rho");
+    let dsa_path = sources.join("mldsa.rho");
     let dsa_definitions = std::fs::read_to_string(&dsa_path).unwrap();
     let rhoc = rhoc(&manifest);
     println!("cargo:rerun-if-changed={}", definitions_path.display());
