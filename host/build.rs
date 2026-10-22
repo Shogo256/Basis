@@ -15,8 +15,8 @@
 //! for `Kernels::load`.
 //!
 //! rhoc is $RHOC, else `rhoc` on the path, else the ρ checkout beside this
-//! one. BASIS_PORTABLE=1 builds the kernels for any x86-64 instead of
-//! this machine.
+//! one (`../ρ_Lang` or `../Rho_Lang`). BASIS_PORTABLE=1 builds the kernels
+//! for any x86-64 instead of this machine.
 
 #[path = "src/catalogue.rs"]
 mod catalogue;
@@ -37,9 +37,15 @@ fn rhoc(manifest: &Path) -> PathBuf {
             }
         }
     }
-    let sibling = manifest.join("../../ρ_Lang/target/release/rhoc");
-    assert!(sibling.is_file(), "rhoc not found: set RHOC, or build ρ_Lang next to this checkout");
-    sibling
+    // The ρ checkout beside this one, by either name (a clone of
+    // github.com/Shogo256/Rho_Lang is Rho_Lang).
+    for name in ["ρ_Lang", "Rho_Lang"] {
+        let sibling = manifest.join("../..").join(name).join("target/release/rhoc");
+        if sibling.is_file() {
+            return sibling;
+        }
+    }
+    panic!("rhoc not found: set RHOC, or build Rho_Lang next to this checkout")
 }
 
 fn main() {

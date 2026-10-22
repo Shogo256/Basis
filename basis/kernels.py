@@ -40,10 +40,11 @@ def rhoc():
     found = os.environ.get("RHOC") or shutil.which("rhoc")
     if found:
         return found
-    sibling = ROOT.parent / "ρ_Lang" / "target" / "release" / "rhoc"
-    if sibling.exists():
-        return str(sibling)
-    raise FileNotFoundError("rhoc not found: set RHOC, or build ρ_Lang next to this checkout")
+    for name in ("ρ_Lang", "Rho_Lang"):
+        sibling = ROOT.parent / name / "target" / "release" / "rhoc"
+        if sibling.exists():
+            return str(sibling)
+    raise FileNotFoundError("rhoc not found: set RHOC, or build Rho_Lang next to this checkout")
 
 
 # --- the programs -------------------------------------------------------------
