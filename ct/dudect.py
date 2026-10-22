@@ -64,6 +64,7 @@ def harness():
         subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-o", str(so), str(src)], check=True)
     lib = ctypes.CDLL(str(so))
     lib.measure.restype = None
+    lib.measure_f32.restype = None
     return lib
 
 
@@ -78,11 +79,14 @@ def test(name, n, lib, rng, same=False):
     secrets = SECRETS[name]
     top = DQ if dsa else Q
     table = k._table
+    # The kernel's own precision: ML-KEM's single, ML-DSA's binary64.
+    dt = k.dtype
+    single = dt == np.float32
     # Public data inputs (the matrix A of matvec) are drawn once and fixed.
     keep = []
     for space, (slot, cells) in k.inputs.items():
         if space not in secrets:
-            buf = rng.integers(0, top, cells).astype(np.float64)
+            buf = rng.integers(0, top, cells).astype(dt)
             keep.append(buf)
             table[slot] = buf.ctypes.data
     slots, batch, fixed, cells, bounds = [], [], [], [], []
@@ -91,15 +95,15 @@ def test(name, n, lib, rng, same=False):
         slots.append(slot)
         cells.append(c)
         bounds.append(bound)
-        batch.append(np.zeros(BATCH * c))
-        fixed.append(rng.integers(0, bound, c).astype(np.float64))
-    out = np.empty(k.output_shape)
+        batch.append(np.zeros(BATCH * c, dtype=dt))
+        fixed.append(rng.integers(0, bound, c).astype(dt))
+    out = np.empty(k.output_shape, dtype=dt)
     table[k._out] = out.ctypes.data
     classes = rng.integers(0, 2, n).astype(np.uint8)
     cycles = np.empty(n, dtype=np.uint64)
     ns = len(slots)
-    P = ctypes.POINTER(ctypes.c_double)
-    lib.measure(ctypes.cast(k.lib.rho_kernel_exec_spaces, ctypes.c_void_p), table, ctypes.c_long(ns),
+    P = ctypes.POINTER(ctypes.c_float if single else ctypes.c_double)
+    (lib.measure_f32 if single else lib.measure)(ctypes.cast(k.lib.rho_kernel_exec_spaces, ctypes.c_void_p), table, ctypes.c_long(ns),
                 (ctypes.c_long * ns)(*slots), (P * ns)(*[b.ctypes.data_as(P) for b in batch]),
                 (P * ns)(*[f.ctypes.data_as(P) for f in fixed]), (ctypes.c_long * ns)(*cells), (ctypes.c_long * ns)(*bounds), ctypes.c_long(n),
                 classes.ctypes.data_as(ctypes.c_void_p), ctypes.c_uint64(int(rng.integers(1, 2**63))),

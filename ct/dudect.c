@@ -73,3 +73,38 @@ void measure(exec_fn exec, void **table, long nsecrets, const long *secrets, dou
         }
     }
 }
+
+/* The same for single-precision kernels (ML-KEM's): BATCH inputs of
+   cells[s] floats for secret input s. */
+void measure_f32(exec_fn exec, void **table, long nsecrets, const long *secrets, float *const *batch,
+             float *const *fixed, const long *cells, const long *bound, long n,
+             const unsigned char *classes, uint64_t seed, int same, uint64_t *cycles) {
+    unsigned aux;
+    rng_state = seed | 1;
+    for (long start = 0; start < n; start += BATCH) {
+        long end = start + BATCH < n ? start + BATCH : n;
+        for (long i = start; i < end; i++)
+            for (long s = 0; s < nsecrets; s++) {
+                float *in = batch[s] + (i - start) * cells[s];
+                uint64_t keep = 0 - (uint64_t)(classes[i] == 0 || same);
+                for (long c = 0; c < cells[s]; c++) {
+                    float r = (float)(next() % (uint64_t)bound[s]), f = fixed[s][c], v;
+                    uint32_t rb, fb, vb;
+                    memcpy(&rb, &r, 4);
+                    memcpy(&fb, &f, 4);
+                    vb = (fb & (uint32_t)keep) | (rb & ~(uint32_t)keep);
+                    memcpy(&v, &vb, 4);
+                    in[c] = v;
+                }
+            }
+        for (long i = start; i < end; i++) {
+            for (long s = 0; s < nsecrets; s++) table[secrets[s]] = batch[s] + (i - start) * cells[s];
+            _mm_lfence();
+            uint64_t t0 = __rdtscp(&aux);
+            exec(table);
+            uint64_t t1 = __rdtscp(&aux);
+            _mm_lfence();
+            cycles[i] = t1 - t0;
+        }
+    }
+}

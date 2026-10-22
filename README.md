@@ -230,6 +230,10 @@ python3 ct/audit.py
 python3 ct/host_audit.py
 ```
 
+```bash
+python3 ct/dudect.py
+```
+
 Undefined behaviour in the PKCS#11 module's pointer handling, under Miri:
 
 ```bash
