@@ -37,11 +37,11 @@ jobs:
         with:
           repository: ${{ env.RHO_REPOSITORY }}
           ref: ${{ env.RHO_COMMIT }}
-          path: Rho_Lang
+          path: ρ_Lang
       - uses: cachix/install-nix-action@v31
       - name: Build rhoc
         working-directory: Basis
-        run: nix develop .#ci -c bash -c 'cd ../Rho_Lang && cargo build --release'
+        run: nix develop .#ci -c bash -c 'cd ../ρ_Lang && cargo build --release'
       - name: Fetch crates
         working-directory: Basis
         run: nix develop .#ci -c scripts/ci.sh fetch

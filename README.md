@@ -7,6 +7,13 @@ in [ρ](https://github.com/Shogo256/Rho_Lang) and compiled to native
 vector kernels; the algorithms around it are a Rust crate, and both are
 available to applications as a PKCS#11 3.2 module.
 
+- **No third-party code**: the `basis` crate and the PKCS#11 module depend
+  on nothing but Rust's standard library. Every primitive they use is
+  written here from its specification: Keccak, SHA-3 and SHAKE (FIPS 202),
+  the SHA-2 family (FIPS 180-4), BLAKE2b (RFC 7693), Argon2id (RFC 9106),
+  ChaCha20-Poly1305 (RFC 8439), constant-time comparison and selection,
+  memory wiping, the operating system's randomness and the JSON the
+  kernels carry. A test fails if a crate from outside enters either.
 - **ML-KEM**: ML-KEM-512, -768 and -1024: key generation, encapsulation,
   decapsulation, and the input checks of FIPS 203.
 - **ML-DSA**: ML-DSA-44, -65 and -87: key generation, signing (hedged or
@@ -14,7 +21,8 @@ available to applications as a PKCS#11 3.2 module.
   verification.
 - **rustls provider** (`basis-rustls`): TLS 1.3 with `X25519MLKEM768` and
   `MLKEM768` key exchange and ML-DSA certificates and handshake signatures;
-  interoperates with OpenSSL 3.5 both ways.
+  interoperates with OpenSSL 3.5 both ways. An adapter for applications
+  that use rustls: it depends on rustls and ring, which the core does not.
 - **PKCS#11 3.2 module** (`libbasis_pkcs11.so`): a token with persistent,
   PIN-protected keys; key pair generation, `C_EncapsulateKey`,
   `C_DecapsulateKey`, `C_Sign` and `C_Verify` (single and multi-part). Works
@@ -22,7 +30,9 @@ available to applications as a PKCS#11 3.2 module.
 - **Hardware reference**: ρ also emits the kernels as SystemVerilog; the
   circuits are checked against the CPU kernels on every test vector, and
   their arithmetic is proved with SymbiYosys.
-- **Verification**: NIST's ACVP vectors and OpenSSL interoperability; proofs
+- **Verification**: NIST's ACVP vectors and OpenSSL interoperability; the
+  hand-written primitives against their standards' test vectors and
+  Python's hashlib; proofs
   in Lean and Rocq that the kernels compute FIPS 203's and FIPS 204's
   algorithms; Z3 proofs that their floating point computes those integers
   exactly; a TLA+ model of the token's concurrency checked with TLC.
@@ -34,7 +44,7 @@ Security reports and the security properties: see [SECURITY.md](SECURITY.md).
 | Path | Contents |
 |---|---|
 | `kernels/` | The arithmetic in ρ: `mlkem.rho`, `mldsa.rho` |
-| `host/` | The `basis` Rust crate: ML-KEM and ML-DSA on the compiled kernels |
+| `host/` | The `basis` Rust crate: ML-KEM and ML-DSA on the compiled kernels, with its own hashes, randomness and constant-time operations |
 | `pkcs11/` | The PKCS#11 3.2 module and the `basis-token` tool |
 | `rustls/` | The rustls crypto provider |
 | `basis/` | The Python verification host and the FIPS 203/204 reference transcriptions |
@@ -51,15 +61,16 @@ Yosys, SymbiYosys and the solvers), and ρ's compiler `rhoc`.
 Build ρ next to this checkout (Basis is tested with ρ at `9012edb`):
 
 ```bash
-git clone https://github.com/Shogo256/Rho_Lang ../Rho_Lang
+git clone https://github.com/Shogo256/Rho_Lang ../ρ_Lang
 ```
 
 ```bash
-(cd ../Rho_Lang && cargo build --release)
+(cd ../ρ_Lang && cargo build --release)
 ```
 
-Basis finds `rhoc` in `$RHOC`, on the `PATH`, or in `../Rho_Lang` (or
-`../ρ_Lang`). Enter the development shell:
+Basis finds `rhoc` in `$RHOC`, on the `PATH`, or in `../ρ_Lang` (or
+`../Rho_Lang`); the layer-3 checker (`check/`) takes ρ as a library from
+`../ρ_Lang`. Enter the development shell:
 
 ```bash
 nix develop path:.

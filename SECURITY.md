@@ -30,6 +30,12 @@ In scope:
 
 ## Security properties
 
+- Supply chain: the `basis` crate and the PKCS#11 module take no crate from
+  a registry or a repository; `tests/test_dependencies.py` fails if one does.
+  What they run is this repository's code, Rust's standard library, the C
+  library (`getrandom`, `dlopen`) and the kernels rhoc compiles from
+  `kernels/`. The rustls adapter (`rustls/`) depends on rustls and ring, and
+  is not part of that core.
 - Basis has not had an independent security audit.
 - Basis is not validated under FIPS 140-3 or any other certification
   programme.

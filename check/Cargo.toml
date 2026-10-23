@@ -8,10 +8,10 @@ publish = false
 
 # ρ is used as a library: its parser, its interpreter over f64 and over
 # fixed point, and its circuit emitter. The checkout is expected beside
-# this one, as kernels.py expects rhoc there.
+# this one, as ../ρ_Lang. Nothing else: the trace's JSON is read by the
+# basis crate's reader (src/main.rs includes host/src/json.rs).
 [dependencies]
 rho-lang = { path = "../../ρ_Lang" }
-serde_json = "1"
 
 [[bin]]
 name = "threeway"

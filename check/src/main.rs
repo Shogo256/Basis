@@ -17,6 +17,12 @@
 //!
 //!     threeway TRACE_DIR KERNEL [--circuit DIR [--fuse]] [--limit N]
 
+
+// The basis crate's JSON reader, taken as source: no crate, and no build of
+// the kernels for the checker.
+#[path = "../../host/src/json.rs"]
+#[allow(dead_code)]
+mod json;
 use rho_lang::ast::Statement;
 use rho_lang::codegen::sv;
 use rho_lang::interp::{interpret, Env, Grid};
@@ -47,8 +53,8 @@ fn doubles(bytes: &[u8]) -> Vec<f64> {
 }
 
 fn read_trace(dir: &Path, kernel: &str) -> Trace {
-    let index: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{kernel}.json"))).unwrap()).unwrap();
+    let index: json::Value =
+        json::parse(&std::fs::read_to_string(dir.join(format!("{kernel}.json"))).unwrap()).unwrap();
     let raw = doubles(&std::fs::read(dir.join(format!("{kernel}.bin"))).unwrap());
     let mut inputs = Vec::new();
     let mut tables = BTreeMap::new();
