@@ -45,9 +45,9 @@ In scope:
   `ct/audit.py` checks the compiled kernels' machine code, in which no
   division instruction remains, and `ct/host_audit.py` the Rust host's,
   which has none on any path that handles a secret. Comparisons of secret
-  values use constant-time operations (`subtle`). `ct/dudect.py` measures
-  the kernels that take secrets, a million calls each, with fixed and
-  random secrets interleaved (Welch's t-test, as dudect).
+  values use the crate's own constant-time operations (`host/src/ct.rs`).
+  `ct/dudect.py` measures the kernels that take secrets, a million calls
+  each, with fixed and random secrets interleaved (Welch's t-test, as dudect).
 - Physical side channels (power, electromagnetic emanation, fault
   injection) are the concern of the hardware or system Basis is integrated
   into.
