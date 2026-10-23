@@ -4,24 +4,24 @@
 
 use basis::{DsaParameterSet, MlDsa, PreHash};
 
-fn groups(name: &str) -> Vec<serde_json::Value> {
+fn groups(name: &str) -> Vec<basis::json::Value> {
     let path = format!("{}/../vectors/acvp/{name}.json", env!("CARGO_MANIFEST_DIR"));
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    v["testGroups"].as_array().unwrap().clone()
+    let v: basis::json::Value = basis::json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    v["testGroups"].as_array().unwrap().to_vec()
 }
 
-fn hex(v: &serde_json::Value) -> Vec<u8> {
+fn hex(v: &basis::json::Value) -> Vec<u8> {
     let s = v.as_str().unwrap();
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
 }
 
-fn dsa(g: &serde_json::Value) -> MlDsa {
+fn dsa(g: &basis::json::Value) -> MlDsa {
     MlDsa::new(DsaParameterSet::from_name(g["parameterSet"].as_str().unwrap()).unwrap()).unwrap()
 }
 
 /// M' of Algorithm 2 for a pure external case, formatted here so that the
 /// case's own rnd can be used (the library's sign takes rnd itself).
-fn external(t: &serde_json::Value) -> Vec<u8> {
+fn external(t: &basis::json::Value) -> Vec<u8> {
     let ctx = hex(&t["context"]);
     let mut out = vec![0u8, ctx.len() as u8];
     out.extend_from_slice(&ctx);
@@ -137,35 +137,32 @@ fn a_round_trip_on_fresh_randomness() {
     }
 }
 
-/// The digest and OID of Algorithm 4, written out here independently of the
-/// library for the hedged pre-hashed cases (the library takes rnd itself).
+/// The digest of Algorithm 4, for the hedged pre-hashed cases (the
+/// library takes rnd itself). The hashes are the crate's own, checked
+/// against Python's hashlib on many messages (tests/test_hash.py) and
+/// against FIPS 202's and 180-4's examples.
 fn prehash(ph: PreHash, m: &[u8]) -> Vec<u8> {
-    use sha2::Digest;
-    use sha3::digest::{ExtendableOutput, Update, XofReader};
+    use basis::hash;
     let shake = |n: usize, s128: bool| {
         let mut out = vec![0u8; n];
         if s128 {
-            let mut x = sha3::Shake128::default();
-            x.update(m);
-            x.finalize_xof().read(&mut out);
+            hash::shake128(&[m], &mut out);
         } else {
-            let mut x = sha3::Shake256::default();
-            x.update(m);
-            x.finalize_xof().read(&mut out);
+            hash::shake256(&[m], &mut out);
         }
         out
     };
     match ph.name() {
-        "SHA2-224" => sha2::Sha224::digest(m).to_vec(),
-        "SHA2-256" => sha2::Sha256::digest(m).to_vec(),
-        "SHA2-384" => sha2::Sha384::digest(m).to_vec(),
-        "SHA2-512" => sha2::Sha512::digest(m).to_vec(),
-        "SHA2-512/224" => sha2::Sha512_224::digest(m).to_vec(),
-        "SHA2-512/256" => sha2::Sha512_256::digest(m).to_vec(),
-        "SHA3-224" => sha3::Sha3_224::digest(m).to_vec(),
-        "SHA3-256" => sha3::Sha3_256::digest(m).to_vec(),
-        "SHA3-384" => sha3::Sha3_384::digest(m).to_vec(),
-        "SHA3-512" => sha3::Sha3_512::digest(m).to_vec(),
+        "SHA2-224" => hash::sha224(m),
+        "SHA2-256" => hash::sha256(m),
+        "SHA2-384" => hash::sha384(m),
+        "SHA2-512" => hash::sha512(m),
+        "SHA2-512/224" => hash::sha512_224(m),
+        "SHA2-512/256" => hash::sha512_256(m),
+        "SHA3-224" => hash::sha3_224(&[m]).to_vec(),
+        "SHA3-256" => hash::sha3_256(&[m]).to_vec(),
+        "SHA3-384" => hash::sha3_384(&[m]).to_vec(),
+        "SHA3-512" => hash::sha3_512(&[m]).to_vec(),
         "SHAKE-128" => shake(32, true),
         _ => shake(64, false),
     }

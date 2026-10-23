@@ -23,7 +23,7 @@ fn the_programs_are_those_of_kernels_py() {
     ) else {
         return;
     };
-    let theirs: serde_json::Value = serde_json::from_str(&listing).unwrap();
+    let theirs: basis::json::Value = basis::json::parse(&listing).unwrap();
     let definitions = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../kernels/mlkem.rho")).unwrap();
     let ours = basis::catalogue::catalogue();
     assert_eq!(ours.len(), theirs.as_object().unwrap().len());
@@ -39,7 +39,7 @@ fn the_tables_are_those_of_tables_py() {
     ) else {
         return;
     };
-    let theirs: serde_json::Value = serde_json::from_str(&listing).unwrap();
+    let theirs: basis::json::Value = basis::json::parse(&listing).unwrap();
     let ours = basis::tables::rows();
     assert_eq!(ours.len(), theirs.as_object().unwrap().len());
     for (name, row) in &ours {
@@ -63,11 +63,11 @@ fn the_dsa_programs_are_those_of_dsa_kernels_py() {
     ) else {
         return;
     };
-    let theirs: serde_json::Value = serde_json::from_str(&listing).unwrap();
+    let theirs: basis::json::Value = basis::json::parse(&listing).unwrap();
     let definitions = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../kernels/mldsa.rho")).unwrap();
     let ours = basis::catalogue::dsa_catalogue();
     let names: Vec<&String> = ours.iter().map(|(n, _)| n).collect();
-    let mut want: Vec<&String> = theirs.as_object().unwrap().keys().collect();
+    let mut want: Vec<&String> = theirs.as_object().unwrap().iter().map(|(k, _)| k).collect();
     let mut got = names.clone();
     got.sort();
     want.sort();
@@ -84,7 +84,7 @@ fn the_dsa_tables_are_those_of_dsa_kernels_py() {
     ) else {
         return;
     };
-    let theirs: serde_json::Value = serde_json::from_str(&listing).unwrap();
+    let theirs: basis::json::Value = basis::json::parse(&listing).unwrap();
     let ours = basis::tables::dsa_rows();
     assert_eq!(ours.len(), theirs.as_object().unwrap().len());
     for (name, row) in &ours {

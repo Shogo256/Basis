@@ -12,18 +12,13 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+# Basis alone: Argon2id, BLAKE2b and ChaCha20-Poly1305 are written in
+# src/ (argon2.rs, aead.rs), the C side is compiled by build.rs with the
+# system's compiler, and the property tests draw their cases from SHAKE256
+# (src/testgen.rs).
 [dependencies]
-argon2 = "0.5.3"
 basis = { path = "../host" }
-chacha20poly1305 = "0.10.1"
-getrandom = "0.2"
-zeroize = "1.8"
-
-[build-dependencies]
-cc = "1"
 
 [profile.release]
 debug = 1
 
-[dev-dependencies]
-proptest = { version = "1.11.0", default-features = false, features = ["std"] }

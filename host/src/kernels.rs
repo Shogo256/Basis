@@ -51,7 +51,63 @@ pub struct Kernel {
     lock: Option<std::sync::Mutex<()>>,
     // Kept last so the library outlives the function pointers above; None
     // when the kernel is linked in.
-    _library: Option<libloading::Library>,
+    _library: Option<Library>,
+}
+
+/// A shared library opened with the C library's dlopen, closed when dropped.
+struct Library(*mut c_void);
+
+#[link(name = "dl")]
+extern "C" {
+    fn dlopen(filename: *const std::ffi::c_char, flag: std::ffi::c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
+    fn dlclose(handle: *mut c_void) -> std::ffi::c_int;
+    fn dlerror() -> *const std::ffi::c_char;
+}
+
+const RTLD_NOW: std::ffi::c_int = 2;
+
+fn dl_error() -> String {
+    // SAFETY: dlerror's string is valid until the next dl call on this
+    // thread; it is copied at once.
+    let e = unsafe { dlerror() };
+    if e.is_null() {
+        "unknown dlopen error".to_string()
+    } else {
+        unsafe { CStr::from_ptr(e) }.to_string_lossy().into_owned()
+    }
+}
+
+impl Library {
+    fn open(path: &Path) -> Result<Library, String> {
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+        // SAFETY: a NUL-terminated path; loading runs no initialiser of ours.
+        let h = unsafe { dlopen(c.as_ptr(), RTLD_NOW) };
+        if h.is_null() {
+            Err(dl_error())
+        } else {
+            Ok(Library(h))
+        }
+    }
+
+    /// The address of `symbol` (NUL-terminated).
+    fn symbol(&self, symbol: &[u8]) -> Result<*mut c_void, String> {
+        // SAFETY: an open handle and a NUL-terminated name.
+        let s = unsafe { dlsym(self.0, symbol.as_ptr() as *const std::ffi::c_char) };
+        if s.is_null() {
+            Err(dl_error())
+        } else {
+            Ok(s)
+        }
+    }
+}
+
+impl Drop for Library {
+    fn drop(&mut self) {
+        // SAFETY: the handle dlopen gave, closed once.
+        unsafe { dlclose(self.0) };
+    }
 }
 
 /// A kernel linked into the crate.
@@ -77,11 +133,12 @@ impl Kernel {
         let fail = |what: String| format!("{}: {what}", path.display());
         // SAFETY: the library is a ρ kernel built by build.rs (or given by
         // the caller as one); loading it runs no initialiser of ours.
-        let library = unsafe { libloading::Library::new(path) }.map_err(|e| fail(e.to_string()))?;
+        let library = Library::open(path).map_err(fail)?;
+        // SAFETY: a ρ kernel's three entry points have these signatures.
         let (exec, zeroize, metadata) = unsafe {
-            let exec: Exec = *library.get::<Exec>(b"rho_kernel_exec_spaces\0").map_err(|e| fail(e.to_string()))?;
-            let zeroize: Zeroize = *library.get::<Zeroize>(b"rho_kernel_zeroize\0").map_err(|e| fail(e.to_string()))?;
-            let metadata: Metadata = *library.get::<Metadata>(b"rho_kernel_metadata\0").map_err(|e| fail(e.to_string()))?;
+            let exec: Exec = std::mem::transmute(library.symbol(b"rho_kernel_exec_spaces\0").map_err(fail)?);
+            let zeroize: Zeroize = std::mem::transmute(library.symbol(b"rho_kernel_zeroize\0").map_err(fail)?);
+            let metadata: Metadata = std::mem::transmute(library.symbol(b"rho_kernel_metadata\0").map_err(fail)?);
             (exec, zeroize, metadata)
         };
         let mut kernel = Kernel::bind(name, exec, metadata, zeroize, tables).map_err(fail)?;
@@ -101,18 +158,18 @@ impl Kernel {
         let fail = |what: String| format!("{name}: {what}");
         // SAFETY: a ρ kernel's metadata is a static NUL-terminated string.
         let meta = unsafe { CStr::from_ptr(metadata()) }.to_string_lossy().to_string();
-        let meta: serde_json::Value = serde_json::from_str(&meta).map_err(|e| fail(e.to_string()))?;
-        let single = match meta["precision"].as_str() {
+        let meta = crate::json::parse(&meta).map_err(fail)?;
+        let single = match meta.get("precision").as_str() {
             Some("f64") => false,
             Some("f32") => true,
             _ => return Err(fail("neither binary64 nor single precision".to_string())),
         };
-        let reentrant = meta["reentrant"] == true;
+        let reentrant = meta.get("reentrant").as_bool() == Some(true);
         let mut slots = Vec::new();
-        for space in meta["spaces"].as_array().ok_or_else(|| fail("no spaces".to_string()))? {
-            let space_name = space["name"].as_str().unwrap_or_default().to_string();
-            let cells: usize = space["shape"].as_array().into_iter().flatten().map(|d| d.as_u64().unwrap_or(0) as usize).product();
-            let slot = match space["role"].as_str() {
+        for space in meta.get("spaces").as_array().ok_or_else(|| fail("no spaces".to_string()))? {
+            let space_name = space.get("name").as_str().unwrap_or_default().to_string();
+            let cells: usize = space.get("shape").as_array().into_iter().flatten().map(|d| d.as_u64().unwrap_or(0) as usize).product();
+            let slot = match space.get("role").as_str() {
                 Some("output") => Slot::Output(cells),
                 Some("input") => match (tables.0.get(&space_name), tables.1.get(&space_name)) {
                     (Some(row), Some(row32)) if row.len() == cells => Slot::Table(if single {

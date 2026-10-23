@@ -5,23 +5,23 @@
 
 use basis::{decapsulation_key_check, encapsulation_key_check, MlKem, ParameterSet};
 
-fn groups(name: &str) -> Vec<serde_json::Value> {
+fn groups(name: &str) -> Vec<basis::json::Value> {
     let path = format!("{}/../vectors/acvp/{name}.json", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
-    v["testGroups"].as_array().unwrap().clone()
+    let v: basis::json::Value = basis::json::parse(&text).unwrap();
+    v["testGroups"].as_array().unwrap().to_vec()
 }
 
-fn hex(v: &serde_json::Value) -> Vec<u8> {
+fn hex(v: &basis::json::Value) -> Vec<u8> {
     let s = v.as_str().unwrap();
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
 }
 
-fn set(g: &serde_json::Value) -> ParameterSet {
+fn set(g: &basis::json::Value) -> ParameterSet {
     ParameterSet::from_name(g["parameterSet"].as_str().unwrap()).unwrap()
 }
 
-fn seed(v: &serde_json::Value) -> [u8; 32] {
+fn seed(v: &basis::json::Value) -> [u8; 32] {
     hex(v).try_into().unwrap()
 }
 

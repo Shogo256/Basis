@@ -25,13 +25,8 @@
 
 use std::sync::Arc;
 
-use sha2::Digest as _;
-use sha3::digest::{ExtendableOutput, Update, XofReader};
-use sha3::{Shake128, Shake256};
-use subtle::ConstantTimeEq;
-use zeroize::Zeroizing;
-
-use crate::{bundled, Error, Kernels, Secret};
+use crate::hash::{self, Sponge};
+use crate::{bundled, ct, random, Error, Kernels, Secret, Zeroizing};
 
 const Q: i64 = 8380417;
 const N: usize = 256;
@@ -157,18 +152,18 @@ impl PreHash {
 
     fn digest(self, m: &[u8]) -> Vec<u8> {
         match self {
-            PreHash::Sha2_224 => sha2::Sha224::digest(m).to_vec(),
-            PreHash::Sha2_256 => sha2::Sha256::digest(m).to_vec(),
-            PreHash::Sha2_384 => sha2::Sha384::digest(m).to_vec(),
-            PreHash::Sha2_512 => sha2::Sha512::digest(m).to_vec(),
-            PreHash::Sha2_512_224 => sha2::Sha512_224::digest(m).to_vec(),
-            PreHash::Sha2_512_256 => sha2::Sha512_256::digest(m).to_vec(),
-            PreHash::Sha3_224 => sha3::Sha3_224::digest(m).to_vec(),
-            PreHash::Sha3_256 => sha3::Sha3_256::digest(m).to_vec(),
-            PreHash::Sha3_384 => sha3::Sha3_384::digest(m).to_vec(),
-            PreHash::Sha3_512 => sha3::Sha3_512::digest(m).to_vec(),
-            PreHash::Shake128 => shake256_or_128::<Shake128>(&[m], 32).to_vec(),
-            PreHash::Shake256 => shake256_or_128::<Shake256>(&[m], 64).to_vec(),
+            PreHash::Sha2_224 => hash::sha224(m),
+            PreHash::Sha2_256 => hash::sha256(m),
+            PreHash::Sha2_384 => hash::sha384(m),
+            PreHash::Sha2_512 => hash::sha512(m),
+            PreHash::Sha2_512_224 => hash::sha512_224(m),
+            PreHash::Sha2_512_256 => hash::sha512_256(m),
+            PreHash::Sha3_224 => hash::sha3_224(&[m]).to_vec(),
+            PreHash::Sha3_256 => hash::sha3_256(&[m]).to_vec(),
+            PreHash::Sha3_384 => hash::sha3_384(&[m]).to_vec(),
+            PreHash::Sha3_512 => hash::sha3_512(&[m]).to_vec(),
+            PreHash::Shake128 => xof(Sponge::shake128(), &[m], 32).to_vec(),
+            PreHash::Shake256 => xof(Sponge::shake256(), &[m], 64).to_vec(),
         }
     }
 }
@@ -193,19 +188,18 @@ fn message(m: &[u8], ctx: &[u8], ph: Option<PreHash>) -> Result<Vec<u8>, Error> 
 
 // --- hashing, coefficients and bytes --------------------------------------------------------------
 
-fn shake256_or_128<X: Default + Update + ExtendableOutput>(parts: &[&[u8]], len: usize) -> Secret {
-    let mut x = X::default();
+fn xof(mut x: Sponge, parts: &[&[u8]], len: usize) -> Secret {
     for p in parts {
-        x.update(p);
+        x.absorb(p);
     }
     let mut out = Zeroizing::new(vec![0u8; len]);
-    x.finalize_xof().read(&mut out);
+    x.squeeze(&mut out);
     out
 }
 
 /// H of FIPS 204: SHAKE-256.
 fn h(parts: &[&[u8]], len: usize) -> Secret {
-    shake256_or_128::<Shake256>(parts, len)
+    xof(Sponge::shake256(), parts, len)
 }
 
 /// v mod q for v in (-q, q), by a mask: no branch.
@@ -259,14 +253,13 @@ fn expand_a(rho: &[u8], k: usize, l: usize) -> Vec<f64> {
     let mut a = vec![0.0; k * l * N];
     for r in 0..k {
         for s in 0..l {
-            let mut x = Shake128::default();
-            x.update(rho);
-            x.update(&[s as u8, r as u8]);
-            let mut reader = x.finalize_xof();
+            let mut reader = Sponge::shake128();
+            reader.absorb(rho);
+            reader.absorb(&[s as u8, r as u8]);
             let out = &mut a[(s * k + r) * N..(s * k + r + 1) * N];
             let (mut j, mut block) = (0, [0u8; 168]);
             while j < N {
-                reader.read(&mut block);
+                reader.squeeze(&mut block);
                 for c in block.as_chunks::<3>().0 {
                     let z = c[0] as i64 | (c[1] as i64) << 8 | ((c[2] & 127) as i64) << 16;
                     if z < Q && j < N {
@@ -284,14 +277,13 @@ fn expand_a(rho: &[u8], k: usize, l: usize) -> Vec<f64> {
 /// half-bytes. Which half-bytes are kept depends on the (secret) seed, as
 /// in FIPS 204; the value of a kept one is taken without a branch.
 fn rej_bounded(seed: &[&[u8]], eta: i64, out: &mut [f64]) {
-    let mut x = Shake256::default();
+    let mut reader = Sponge::shake256();
     for s in seed {
-        x.update(s);
+        reader.absorb(s);
     }
-    let mut reader = x.finalize_xof();
     let (mut j, mut block) = (0, Zeroizing::new([0u8; 136]));
     while j < N {
-        reader.read(&mut block[..]);
+        reader.squeeze(&mut block[..]);
         for &byte in block.iter() {
             for z in [(byte & 15) as i64, (byte >> 4) as i64] {
                 let (keep, v) = if eta == 2 { (z < 15, 2 - z % 5) } else { (z < 9, 4 - z) };
@@ -306,18 +298,17 @@ fn rej_bounded(seed: &[&[u8]], eta: i64, out: &mut [f64]) {
 
 /// Algorithm 29 on c̃: τ coefficients ±1, mod q.
 fn sample_in_ball(c_tilde: &[u8], tau: usize) -> Vec<f64> {
-    let mut x = Shake256::default();
-    x.update(c_tilde);
-    let mut reader = x.finalize_xof();
+    let mut reader = Sponge::shake256();
+    reader.absorb(c_tilde);
     let mut signs = [0u8; 8];
-    reader.read(&mut signs);
+    reader.squeeze(&mut signs);
     let signs = u64::from_le_bytes(signs);
     let mut c = vec![0.0; N];
     for i in N - tau..N {
         let mut j = [0u8; 1];
-        reader.read(&mut j);
+        reader.squeeze(&mut j);
         while j[0] as usize > i {
-            reader.read(&mut j);
+            reader.squeeze(&mut j);
         }
         let j = j[0] as usize;
         c[i] = c[j];
@@ -583,7 +574,7 @@ impl MlDsa {
         let ct1 = self.pmul(&c_hat, &self.run(&format!("dsa_ntt13_r{k}"), &[("T", &t1)], k * N));
         let w_approx = self.intt(&self.sub(&self.matvec(&a, &z_hat), &ct1));
         let w1 = self.run(&format!("dsa_usehint{g}_r{k}"), &[("H", &hint), ("R", &w_approx)], k * N);
-        bool::from(h(&[mu, &self.w1_encode(&w1)], lambda / 4)[..].ct_eq(c_tilde))
+        ct::eq(&h(&[mu, &self.w1_encode(&w1)], lambda / 4), c_tilde)
     }
 
     // ML-DSA and HashML-DSA (Algorithms 1-5) ------------------------------------------
@@ -591,14 +582,14 @@ impl MlDsa {
     /// Algorithm 1: a fresh key pair (pk, sk).
     pub fn keygen(&self) -> Result<(Vec<u8>, Secret), Error> {
         let mut xi = Zeroizing::new([0u8; 32]);
-        getrandom::getrandom(&mut xi[..]).map_err(|_| Error::Randomness)?;
+        random::fill(&mut xi[..]).map_err(|_| Error::Randomness)?;
         Ok(self.keygen_internal(&xi))
     }
 
     fn rnd(deterministic: bool) -> Result<Zeroizing<[u8; 32]>, Error> {
         let mut rnd = Zeroizing::new([0u8; 32]);
         if !deterministic {
-            getrandom::getrandom(&mut rnd[..]).map_err(|_| Error::Randomness)?;
+            random::fill(&mut rnd[..]).map_err(|_| Error::Randomness)?;
         }
         Ok(rnd)
     }

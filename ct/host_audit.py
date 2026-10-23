@@ -3,8 +3,8 @@
 in the code that handles secrets. A division's latency can depend on its
 operands (KyberSlash was a division of a secret); the host reduces mod q by a
 masked subtraction and sizes its buffers without dividing. Every function of
-the host and of the crates it hashes and compares with (sha3, keccak,
-subtle, zeroize) is disassembled from the release build of host/'s bench,
+the host, which since it depends on no crate includes its own hashes,
+constant-time comparison and wiping, is disassembled from the release build of host/'s bench,
 which runs ML-KEM's KeyGen, Encaps and Decaps and ML-DSA's KeyGen, Sign and
 Verify; a div, idiv, divss or divsd in one of
 them fails the audit, except in the functions that build the public tables
@@ -55,7 +55,7 @@ def main():
             bad.append((name, divisions))
     for name, divisions in bad:
         print(f"DIVISION in {name}:\n    " + "\n    ".join(divisions))
-    print(f"host audit: {inspected} functions of the host, sha3, keccak, subtle and zeroize; "
+    print(f"host audit: {inspected} functions of the host (its hashes, comparisons and wiping among them); "
           f"{len(bad)} with a division on the secret path, {public} on public tables only")
     sys.exit(1 if bad or inspected == 0 else 0)
 

@@ -13,10 +13,14 @@
 //! bytes are packed and unpacked with shifts and masks whose counts depend
 //! only on the parameter set; a coefficient is reduced by a masked
 //! subtraction, not `%`; the re-encryption check of decapsulation compares
-//! every byte and selects the key with `subtle`. Sampling the matrix Â is
-//! rejection sampling and takes a variable time, on public input only.
-//! Secrets the host holds are overwritten when dropped (`zeroize`); what
-//! the kernels leave on the stack is overwritten by [`MlKem::zeroize`].
+//! every byte and selects the key with a mask ([`ct`]). Sampling the matrix
+//! Â is rejection sampling and takes a variable time, on public input only.
+//! Secrets the host holds are overwritten when dropped ([`wipe`]); what the
+//! kernels leave on the stack is overwritten by [`MlKem::zeroize`].
+//!
+//! The crate depends on nothing but Rust's standard library: its hashes
+//! ([`hash`]), randomness ([`random`]), constant-time operations, wiping
+//! and the JSON of the kernels' metadata ([`json`]) are written here.
 //!
 //! ```no_run
 //! use basis::{MlKem, ParameterSet};
@@ -29,16 +33,18 @@
 //! ```
 
 pub mod catalogue;
+pub mod ct;
+pub mod hash;
+pub mod json;
 pub mod kernels;
 pub mod mldsa;
+pub mod random;
 pub mod tables;
+pub mod wipe;
 
 use std::sync::{Arc, OnceLock};
 
-use sha3::digest::{ExtendableOutput, Update, XofReader};
-use sha3::{Digest, Sha3_256, Sha3_512, Shake128, Shake256};
-use subtle::{ConditionallySelectable, ConstantTimeEq};
-use zeroize::Zeroizing;
+pub use wipe::Zeroizing;
 
 pub use kernels::Kernels;
 pub use mldsa::{DsaParameterSet, MlDsa, PreHash};
@@ -136,25 +142,17 @@ type Poly = Zeroizing<Vec<f64>>;
 // --- hashing (§4.1) -------------------------------------------------------------
 
 fn g(parts: &[&[u8]]) -> (Secret, Secret) {
-    let mut h = Sha3_512::new();
-    for p in parts {
-        Digest::update(&mut h, p);
-    }
-    let out = Zeroizing::new(h.finalize().to_vec());
+    let out = Zeroizing::new(hash::sha3_512(parts));
     (Zeroizing::new(out[..32].to_vec()), Zeroizing::new(out[32..].to_vec()))
 }
 
 fn h(s: &[u8]) -> [u8; 32] {
-    Sha3_256::digest(s).into()
+    hash::sha3_256(&[s])
 }
 
 fn shake256(parts: &[&[u8]], len: usize) -> Secret {
-    let mut x = Shake256::default();
-    for p in parts {
-        x.update(p);
-    }
     let mut out = Zeroizing::new(vec![0u8; len]);
-    x.finalize_xof().read(&mut out);
+    hash::shake256(parts, &mut out);
     out
 }
 
@@ -231,14 +229,13 @@ fn sample_cbd(eta: usize, b: &[u8], out: &mut [f64]) {
 /// Algorithm 7: one entry of Â from SHAKE-128(ρ || a || b), rejection
 /// sampling. Public input; the time it takes may vary.
 fn sample_ntt(rho: &[u8], a: u8, b: u8, out: &mut [f64]) {
-    let mut x = Shake128::default();
-    x.update(rho);
-    x.update(&[a, b]);
-    let mut reader = x.finalize_xof();
+    let mut reader = hash::Sponge::shake128();
+    reader.absorb(rho);
+    reader.absorb(&[a, b]);
     let mut block = [0u8; 168];
     let mut n = 0;
     while n < N {
-        reader.read(&mut block);
+        reader.squeeze(&mut block);
         for c in block.as_chunks::<3>().0 {
             let d1 = c[0] as u32 + 256 * (c[1] as u32 % 16);
             let d2 = c[1] as u32 / 16 + 16 * c[2] as u32;
@@ -277,12 +274,12 @@ pub fn encapsulation_key_check(set: ParameterSet, ek: &[u8]) -> bool {
 /// Section 7.3: the lengths, and the hash of the embedded key.
 pub fn decapsulation_key_check(set: ParameterSet, dk: &[u8]) -> bool {
     let k = set.params().0;
-    dk.len() == set.decapsulation_key_len() && bool::from(h(&dk[384 * k..768 * k + 32]).ct_eq(&dk[768 * k + 32..768 * k + 64]))
+    dk.len() == set.decapsulation_key_len() && ct::eq(&h(&dk[384 * k..768 * k + 32]), &dk[768 * k + 32..768 * k + 64])
 }
 
 fn random32() -> Result<Secret, Error> {
     let mut b = Zeroizing::new(vec![0u8; 32]);
-    getrandom::getrandom(&mut b).map_err(|_| Error::Randomness)?;
+    random::fill(&mut b).map_err(|_| Error::Randomness)?;
     Ok(b)
 }
 
@@ -460,11 +457,9 @@ impl MlKem {
         let (key2, r2) = g(&[&m2, hash]);
         let rejected = j(z, c);
         let c2 = self.pke_encrypt(ek_pke, &m2, &r2);
-        let same = c.ct_eq(&c2[..]);
+        let same = ct::eq(c, &c2);
         let mut out = Zeroizing::new([0u8; 32]);
-        for (i, byte) in out.iter_mut().enumerate() {
-            *byte = u8::conditional_select(&rejected[i], &key2[i], same);
-        }
+        ct::select(&rejected[..], &key2[..32], same, &mut out[..]);
         out
     }
 

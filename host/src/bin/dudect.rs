@@ -121,7 +121,7 @@ fn main() {
     let p = ParameterSet::MlKem768;
     let kem = MlKem::new(p).unwrap();
     let mut seed = [0u8; 8];
-    getrandom::getrandom(&mut seed).unwrap();
+    basis::random::fill(&mut seed).unwrap();
     let mut rng = Rng(u64::from_le_bytes(seed) | 1);
     let classes: Vec<u8> = (0..n).map(|_| (rng.next() & 1) as u8).collect();
     let seed32 = |r: &mut Rng| -> [u8; 32] {

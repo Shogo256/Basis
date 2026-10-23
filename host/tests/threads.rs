@@ -6,7 +6,7 @@
 
 use basis::{DsaParameterSet, Kernels, MlDsa, MlKem, ParameterSet};
 
-fn hex(v: &serde_json::Value) -> Vec<u8> {
+fn hex(v: &basis::json::Value) -> Vec<u8> {
     let s = v.as_str().unwrap();
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
 }
@@ -25,7 +25,7 @@ fn every_kernel_is_reentrant() {
 #[test]
 fn eight_threads_at_once_get_what_one_gets() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../vectors/acvp/ML-KEM-encapDecap-FIPS203.json");
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let v: basis::json::Value = basis::json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
     // (parameter set, ek, m, c, k): the encapsulation cases of all three sets.
     let mut cases = Vec::new();
     for g in v["testGroups"].as_array().unwrap() {

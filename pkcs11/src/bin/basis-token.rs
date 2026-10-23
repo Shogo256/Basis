@@ -10,7 +10,7 @@
 use std::io::BufRead;
 use std::process::exit;
 
-use zeroize::Zeroizing;
+use basis::Zeroizing;
 
 fn pins(n: usize) -> Vec<Zeroizing<String>> {
     let stdin = std::io::stdin();

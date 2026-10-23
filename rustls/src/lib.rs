@@ -29,7 +29,7 @@ use rustls::crypto::{
 use rustls::pki_types::{alg_id, AlgorithmIdentifier, InvalidSignature, PrivateKeyDer, SignatureVerificationAlgorithm};
 use rustls::sign::{Signer, SigningKey};
 use rustls::{Error, NamedGroup, PeerMisbehaved, ProtocolVersion, SignatureAlgorithm, SignatureScheme};
-use zeroize::Zeroizing;
+use basis::Zeroizing;
 
 /// ring's provider with Basis's key exchange first and ML-DSA added.
 pub fn provider() -> CryptoProvider {

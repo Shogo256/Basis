@@ -27,8 +27,12 @@
 //! a master key that only the PINs unwrap. A private key's `CKA_VALUE` is
 //! sensitive and not extractable unless the template says otherwise.
 
+mod aead;
+mod argon2;
 mod consts;
 pub mod store;
+#[cfg(test)]
+mod testgen;
 
 use std::collections::BTreeMap;
 use std::ffi::{c_uchar, c_ulong, c_void};
@@ -38,7 +42,7 @@ use std::sync::Mutex;
 use basis::{DsaParameterSet, MlDsa, MlKem, ParameterSet};
 use consts::*;
 use store::{MasterKey, Store, Token, Wrap};
-use zeroize::Zeroizing;
+use basis::Zeroizing;
 
 type Rv = c_ulong;
 type Handle = c_ulong;
@@ -1498,7 +1502,7 @@ pub unsafe extern "C" fn basis_p11_GenerateRandom(session: Handle, out: *mut c_u
             return CKR_OK;
         }
         let buf = std::slice::from_raw_parts_mut(out, len as usize);
-        match getrandom::getrandom(buf) {
+        match basis::random::fill(buf) {
             Ok(()) => CKR_OK,
             Err(_) => CKR_FUNCTION_FAILED,
         }
@@ -1597,7 +1601,7 @@ mod tests {
         }
     }
 
-    use proptest::prelude::*;
+    use crate::testgen::cases;
 
     /// Every path that reads or writes through a caller's pointer, for Miri
     /// (`cargo +nightly miri test pointer_paths`): templates, attribute
@@ -1769,17 +1773,18 @@ mod tests {
         assert_eq!(basis_p11_Initialize(std::ptr::null_mut()), CKR_OK);
         let mut s = 0;
         assert_eq!(unsafe { basis_p11_OpenSession(SLOT, CKF_SERIAL_SESSION | CKF_RW_SESSION, std::ptr::null_mut(), std::ptr::null_mut(), &mut s) }, CKR_OK);
-        let cfg = ProptestConfig { cases: 64, ..ProptestConfig::default() };
+        const CASES: u32 = 64;
         // What the calls returned, by call: the cases must reach the
         // operations, not stop at the import.
         let seen = std::cell::RefCell::new(BTreeMap::<(&str, Rv), usize>::new());
         let note = |what: &'static str, rv: Rv| *seen.borrow_mut().entry((what, rv)).or_default() += 1;
 
         // Any template.
-        proptest!(cfg.clone(), |(attrs in proptest::collection::vec(
-                (prop_oneof![Just(CKA_CLASS), Just(CKA_KEY_TYPE), Just(CKA_PARAMETER_SET), Just(CKA_VALUE), Just(CKA_TOKEN),
-                             Just(CKA_PRIVATE), Just(CKA_LABEL), Just(CKA_SENSITIVE), any::<c_ulong>()],
-                 proptest::collection::vec(any::<u8>(), 0..40)), 0..8))| {
+        cases("any template", CASES, |g| {
+            let types = [CKA_CLASS, CKA_KEY_TYPE, CKA_PARAMETER_SET, CKA_VALUE, CKA_TOKEN, CKA_PRIVATE, CKA_LABEL, CKA_SENSITIVE];
+            let n = g.range(0, 8) as usize;
+            let attrs: Vec<(c_ulong, Vec<u8>)> =
+                (0..n).map(|_| (g.pick_or(&types, |g| g.u64() as c_ulong), g.some_bytes(0, 40))).collect();
             let mut vals: Vec<Vec<u8>> = attrs.iter().map(|(_, v)| v.clone()).collect();
             let mut t: Vec<Attribute> = attrs.iter().zip(vals.iter_mut()).map(|((ty, _), v)| attr(*ty, v)).collect();
             let mut h = 0;
@@ -1800,8 +1805,11 @@ mod tests {
         });
 
         // Any key bytes, then the key used.
-        proptest!(cfg.clone(), |(which in 0usize..6, seed in proptest::collection::vec(any::<u8>(), 4900),
-                                 ctx in proptest::collection::vec(any::<u8>(), 0..300), hedge in 0 as c_ulong..5)| {
+        cases("any key bytes", CASES, |g| {
+            let which = g.range(0, 6) as usize;
+            let seed = g.bytes(4900);
+            let ctx = g.some_bytes(0, 300);
+            let hedge = g.range(0, 5) as c_ulong;
             let (kt, set) = KINDS[which];
             let kind = Kind::from(kt, set).unwrap();
             let (pub_len, priv_len) = (kind.value_len(CKO_PUBLIC_KEY).unwrap(), kind.value_len(CKO_PRIVATE_KEY).unwrap());
@@ -1853,7 +1861,9 @@ mod tests {
 
         // Real key pairs, any ciphertext or signature: decapsulation's
         // implicit rejection and verification run to the end.
-        proptest!(cfg.clone(), |(which in 0usize..6, junk in proptest::collection::vec(any::<u8>(), 4700))| {
+        cases("real keys, any input", CASES, |g| {
+            let which = g.range(0, 6) as usize;
+            let junk = g.bytes(4700);
             let (kt, set) = KINDS[which];
             let mech = if kt == CKK_ML_KEM { CKM_ML_KEM_KEY_PAIR_GEN } else { CKM_ML_DSA_KEY_PAIR_GEN };
             let mut gen = Mechanism { mechanism: mech, parameter: std::ptr::null_mut(), parameter_len: 0 };
@@ -1861,7 +1871,7 @@ mod tests {
             let mut pt = [attr(CKA_PARAMETER_SET, &mut p)];
             let mut st = [attr(CKA_PRIVATE, &mut f)];
             let (mut pk, mut sk) = (0, 0);
-            prop_assert_eq!(unsafe { basis_p11_GenerateKeyPair(s, &mut gen, pt.as_mut_ptr(), 1, st.as_mut_ptr(), 1, &mut pk, &mut sk) }, CKR_OK);
+            assert_eq!(unsafe { basis_p11_GenerateKeyPair(s, &mut gen, pt.as_mut_ptr(), 1, st.as_mut_ptr(), 1, &mut pk, &mut sk) }, CKR_OK);
             match Kind::from(kt, set).unwrap() {
                 Kind::Kem(p) => {
                     let mut m = Mechanism { mechanism: CKM_ML_KEM, parameter: std::ptr::null_mut(), parameter_len: 0 };
@@ -1869,7 +1879,7 @@ mod tests {
                     let (mut n, mut k) = (ct.len() as c_ulong, 0);
                     let rv = unsafe { basis_p11_DecapsulateKey(s, &mut m, sk, std::ptr::null_mut(), 0, ct.as_mut_ptr(), &mut n, &mut k) };
                     note("decaps any ct", rv);
-                    prop_assert_eq!(rv, CKR_OK);
+                    assert_eq!(rv, CKR_OK);
                     let mut ct = vec![0u8; p.ciphertext_len()];
                     let (mut n, mut k) = (ct.len() as c_ulong, 0);
                     note("encaps real key", unsafe { basis_p11_EncapsulateKey(s, &mut m, pk, std::ptr::null_mut(), 0, ct.as_mut_ptr(), &mut n, &mut k) });
@@ -1877,10 +1887,10 @@ mod tests {
                 Kind::Dsa(p) => {
                     let mut m = Mechanism { mechanism: CKM_ML_DSA, parameter: std::ptr::null_mut(), parameter_len: 0 };
                     let mut sig = junk[..p.signature_len()].to_vec();
-                    prop_assert_eq!(unsafe { basis_p11_VerifyInit(s, &mut m, pk) }, CKR_OK);
+                    assert_eq!(unsafe { basis_p11_VerifyInit(s, &mut m, pk) }, CKR_OK);
                     let rv = unsafe { basis_p11_Verify(s, b"m".as_ptr() as *mut _, 1, sig.as_mut_ptr(), sig.len() as c_ulong) };
                     note("verify any sig", rv);
-                    prop_assert_eq!(rv, CKR_SIGNATURE_INVALID);
+                    assert_eq!(rv, CKR_SIGNATURE_INVALID);
                 }
                 Kind::Secret => unreachable!(),
             }
@@ -1894,16 +1904,17 @@ mod tests {
         let (mut pt, mut st) = ([attr(CKA_PARAMETER_SET, &mut p)], [attr(CKA_PRIVATE, &mut f)]);
         let (mut pk, mut sk) = (0, 0);
         assert_eq!(unsafe { basis_p11_GenerateKeyPair(s, &mut gen, pt.as_mut_ptr(), 1, st.as_mut_ptr(), 1, &mut pk, &mut sk) }, CKR_OK);
-        proptest!(cfg, |(len in 0 as c_ulong..2000, ty in prop_oneof![Just(CKA_VALUE), Just(CKA_LABEL), Just(CKA_CLASS),
-                                                                    Just(CKA_PARAMETER_SET), any::<c_ulong>()],
-                         private in any::<bool>())| {
+        cases("any attribute buffer", CASES, |g| {
+            let len = g.range(0, 2000) as c_ulong;
+            let ty = g.pick_or(&[CKA_VALUE, CKA_LABEL, CKA_CLASS, CKA_PARAMETER_SET], |g| g.u64() as c_ulong);
+            let private = g.bool();
             let mut out = vec![0u8; len as usize];
             let mut q = [Attribute { type_: ty, value: out.as_mut_ptr() as *mut c_void, value_len: len }];
             let rv = unsafe { basis_p11_GetAttributeValue(s, if private { sk } else { pk }, q.as_mut_ptr(), 1) };
             note("C_GetAttributeValue", rv);
             // Never more written than the buffer holds.
-            prop_assert!(rv != CKR_OK || q[0].value_len <= len);
-            prop_assert!(!(private && ty == CKA_VALUE && rv == CKR_OK), "a private key's value came out");
+            assert!(rv != CKR_OK || q[0].value_len <= len);
+            assert!(!(private && ty == CKA_VALUE && rv == CKR_OK), "a private key's value came out");
         });
 
         basis_p11_CloseSession(s);

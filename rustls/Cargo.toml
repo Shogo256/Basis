@@ -8,10 +8,11 @@ publish = false
 
 # Key exchange and signatures are Basis's; the rest of TLS (AEAD, hashes,
 # X25519 inside the hybrid, classical certificates) is ring's provider.
+# Unlike the basis crate and the PKCS#11 module, which depend on nothing,
+# this adapter depends on rustls and ring: it exists to plug into them.
 [dependencies]
 basis = { path = "../host" }
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "logging", "tls12"] }
-zeroize = "1.8"
 
 [dev-dependencies]
 rustls-pki-types = { version = "1", features = ["std"] }

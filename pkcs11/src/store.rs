@@ -26,10 +26,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use argon2::{Algorithm, Argon2, Params, Version};
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
-use zeroize::Zeroizing;
+use basis::Zeroizing;
+
+use crate::{aead, argon2};
 
 pub type MasterKey = Zeroizing<[u8; 32]>;
 
@@ -69,28 +68,22 @@ pub struct Token {
 
 pub fn random<const N: usize>() -> Result<[u8; N], io::Error> {
     let mut b = [0u8; N];
-    getrandom::getrandom(&mut b).map_err(|e| io::Error::other(e.to_string()))?;
+    basis::random::fill(&mut b)?;
     Ok(b)
 }
 
 fn pin_key(pin: &[u8], salt: &[u8; 16], m: u32, t: u32, p: u32) -> Option<Zeroizing<[u8; 32]>> {
-    let params = Params::new(m, t, p, Some(32)).ok()?;
     let mut k = Zeroizing::new([0u8; 32]);
-    Argon2::new(Algorithm::Argon2id, Version::V0x13, params).hash_password_into(pin, salt, &mut k[..]).ok()?;
+    argon2::argon2id(argon2::Params { m, t, p }, pin, salt, b"", b"", &mut k[..]).ok()?;
     Some(k)
 }
 
 fn seal(key: &[u8; 32], nonce: &[u8; 12], msg: &[u8], aad: &[u8]) -> Vec<u8> {
-    ChaCha20Poly1305::new(Key::from_slice(key))
-        .encrypt(Nonce::from_slice(nonce), Payload { msg, aad })
-        .expect("sealing does not fail")
+    aead::seal(key, nonce, msg, aad)
 }
 
 fn open(key: &[u8; 32], nonce: &[u8; 12], sealed: &[u8], aad: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
-    ChaCha20Poly1305::new(Key::from_slice(key))
-        .decrypt(Nonce::from_slice(nonce), Payload { msg: sealed, aad })
-        .ok()
-        .map(Zeroizing::new)
+    aead::open(key, nonce, sealed, aad).map(Zeroizing::new)
 }
 
 impl Wrap {
@@ -342,23 +335,27 @@ mod tests {
         Store { dir: d }
     }
 
-    use proptest::prelude::*;
+    use crate::testgen::cases;
 
-    proptest! {
-        // What is read back from the directory may be anything: a file
-        // damaged, truncated or written by someone else. Reading it gives
-        // a record, None or an error, never a panic.
-        #[test]
-        fn any_token_record_reads_without_panic(b in proptest::collection::vec(any::<u8>(), 0..400)) {
+    // What is read back from the directory may be anything: a file damaged,
+    // truncated or written by someone else. Reading it gives a record, None
+    // or an error, never a panic.
+    #[test]
+    fn any_token_record_reads_without_panic() {
+        cases("any token record", 256, |g| {
+            let b = g.some_bytes(0, 400);
             let _ = Token::parse(&b);
             let mut framed = TOKEN_MAGIC.to_vec();
             framed.extend_from_slice(&b);
             let _ = Token::parse(&framed);
             let _ = Wrap::parse(&b);
-        }
+        });
+    }
 
-        #[test]
-        fn a_token_record_reads_back_as_written(label in any::<[u8; 32]>(), epoch in any::<[u8; 16]>(), user in any::<bool>()) {
+    #[test]
+    fn a_token_record_reads_back_as_written() {
+        cases("a token record", 64, |g| {
+            let (label, epoch, user) = (g.array::<32>(), g.array::<16>(), g.bool());
             let master = Zeroizing::new(random::<32>().unwrap());
             // The cheapest Argon2 the parameters allow: the format, not the
             // cost, is under test.
@@ -370,12 +367,12 @@ mod tests {
             };
             let t = Token { label, epoch, so_fails: 3, user_fails: 1, so: quick(b"so-pin"), user: user.then(|| quick(b"user-pin")) };
             let back = Token::parse(&t.bytes()).unwrap();
-            prop_assert_eq!(back.label, label);
-            prop_assert_eq!(back.epoch, epoch);
-            prop_assert_eq!((back.so_fails, back.user_fails), (3, 1));
-            prop_assert_eq!(back.so.bytes(), t.so.bytes());
-            prop_assert_eq!(back.user.map(|w| w.bytes()), t.user.map(|w| w.bytes()));
-        }
+            assert_eq!(back.label, label);
+            assert_eq!(back.epoch, epoch);
+            assert_eq!((back.so_fails, back.user_fails), (3, 1));
+            assert_eq!(back.so.bytes(), t.so.bytes());
+            assert_eq!(back.user.map(|w| w.bytes()), t.user.map(|w| w.bytes()));
+        });
     }
 
     #[test]
@@ -384,9 +381,12 @@ mod tests {
         let master = Zeroizing::new(random::<32>().unwrap());
         private_dir(&s.objects_dir()).unwrap();
         let name = "0".repeat(32);
-        proptest!(|(b in proptest::collection::vec(any::<u8>(), 0..300), sealed in any::<bool>())| {
+        cases("any object file", 256, |g| {
+            let (b, sealed) = (g.some_bytes(0, 300), g.bool());
             let mut file = OBJECT_MAGIC.to_vec();
-            if sealed { file.push(1) }
+            if sealed {
+                file.push(1)
+            }
             file.extend_from_slice(&b);
             for content in [&b[..], &file[..]] {
                 fs::write(s.objects_dir().join(&name), content).unwrap();

@@ -5,6 +5,9 @@ written in [ρ](https://github.com/Shogo256/Rho_Lang) and compiled to
 native vector kernels when the crate is built; the algorithms around it are
 Rust.
 
+No dependencies: hashes (SHA-3, SHAKE, SHA-2), randomness, constant-time
+operations and wiping are written in the crate.
+
 - ML-KEM-512, -768, -1024: key generation, encapsulation, decapsulation.
 - ML-DSA-44, -65, -87: key generation, signing (hedged or deterministic,
   with a context string, pure or pre-hashed), verification.
