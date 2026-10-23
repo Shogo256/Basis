@@ -1,0 +1,14 @@
+2026-10-23	kernels	9706ee89e7d26d6a25e137b6f6f26b1c5795a15a9c1d9d7da897b962f2c3e06e	ce2a63675a0bdeb8	baseline at ddec371: the ledger was written and every check passed
+2026-10-23	keccak-sha2	cfa139b088b6c09b48a02265913eac6d187c98dbe261487f646de593b89176e2	ce2a63675a0bdeb8	baseline at ddec371: the ledger was written and every check passed
+2026-10-23	constant-time	bb139a8a06387911e75111e0b384ac545bf3f362fbb35667fbd46bc1ab29a8c6	ce2a63675a0bdeb8	baseline at ddec371: the ledger was written and every check passed
+2026-10-23	wipe	b1286b8540d5640496d8d5e62322d53381f037470514a79c400bca10871eb55b	ce2a63675a0bdeb8	baseline at ddec371: the ledger was written and every check passed
+2026-10-23	randomness	01a1628f9463d1b4f6b088cefabf4333c8c609a1899b1f6bc28845324c4fa928	ce2a63675a0bdeb8	baseline at ddec371: the ledger was written and every check passed
+2026-10-23	json	6ffd1549cf297f0d4c278c1dca41a448d11eda2ce7d6ffda169730279d90e776	ce2a63675a0bdeb8	baseline at ddec371: the ledger was written and every check passed
+2026-10-23	kernel-loader	371e32c3965cf4d8aaa9a5dbbb2915aae2078943b9e798b5a932eb555413d630	ce2a63675a0bdeb8	baseline at ddec371: the ledger was written and every check passed
+2026-10-23	ml-kem	eafe14fae54abf831c6c1e1ba43bb442d6a36a5471fb9d55744f3c55d48cbdb3	ce2a63675a0bdeb8	baseline at ddec371: the ledger was written and every check passed
+2026-10-23	ml-dsa	c0f475fb6959f4c4031d3fa4d6ab99885b9a36abaa57406155f8dc17b96aac7c	ce2a63675a0bdeb8	baseline at ddec371: the ledger was written and every check passed
+2026-10-23	chacha20-poly1305	aeb59cab92585cad6b1582039b66093ee62096f4874b79f1e9497a4368b8d3b6	ce2a63675a0bdeb8	baseline at ddec371: the ledger was written and every check passed
+2026-10-23	argon2id	6ed32f4e4de025c3f5459f1c988ec402f0d12e3573c6a7729efd36c170dcd315	ce2a63675a0bdeb8	baseline at ddec371: the ledger was written and every check passed
+2026-10-23	token-store	565950226e66e0ab535d84c99299da17131eea8cf4c165f126fca026ca117979	ce2a63675a0bdeb8	baseline at ddec371: the ledger was written and every check passed
+2026-10-23	pkcs11-module	510d6725da014e836c6506e12ff13174861196991f4e771fde8e12cc65861cde	ce2a63675a0bdeb8	baseline at ddec371: the ledger was written and every check passed
+2026-10-23	supply-chain	f1370f712235b24595ba2237b51a0dcde7ff97e0c1e21e1cfb1e06e9f596e616	ce2a63675a0bdeb8	baseline at ddec371: the ledger was written and every check passed

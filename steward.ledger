@@ -1,0 +1,134 @@
+# Basis's own code, the part each piece belongs to, the standard it
+# follows and the checks that keep it. Kept by Steward (../Steward).
+# Run inside the development shell (nix develop path:.), with rhoc built.
+
+project = Basis
+
+own = kernels/*.rho
+own = host/build.rs
+own = host/src/**/*.rs
+own = host/examples/*.rs
+own = pkcs11/build.rs
+own = pkcs11/src/**/*.rs
+own = pkcs11/*.c
+own = pkcs11/*.h
+own = pkcs11/gen_shim.py
+
+# Measuring tools, not part of what Basis ships.
+exempt = host/src/bin/bench.rs
+exempt = host/src/bin/dudect.rs
+
+lock = host/Cargo.lock
+lock = pkcs11/Cargo.lock
+lock = check/Cargo.lock
+
+toolchain = rustc --version
+toolchain = cc --version | head -n 1
+toolchain = python3 --version
+toolchain = git -C ../ρ_Lang rev-parse HEAD
+
+stale = 90
+
+[kernels]
+files = kernels/*.rho
+standard = FIPS 203 (August 2024)
+standard = FIPS 204 (August 2024)
+verify = python3 -m unittest tests.test_kat tests.test_dsa_kernels
+recheck = 2027-04-23
+
+[keccak-sha2]
+files = host/src/hash.rs
+files = host/examples/hashcheck.rs
+standard = FIPS 202 (August 2015)
+standard = FIPS 180-4 (August 2015)
+verify = cd host && cargo test --release --offline --lib hash::
+verify = python3 -m unittest tests.test_hash
+recheck = 2027-04-23
+
+[constant-time]
+files = host/src/ct.rs
+standard = SECURITY.md: no time, branch or access depends on a secret
+verify = cd host && cargo test --release --offline --lib ct::
+verify = python3 ct/host_audit.py
+recheck = 2027-04-23
+
+[wipe]
+files = host/src/wipe.rs
+standard = volatile writes and a compiler fence (std::ptr::write_volatile, std::sync::atomic::compiler_fence)
+verify = cd host && cargo test --release --offline --lib wipe::
+recheck = 2027-04-23
+
+[randomness]
+files = host/src/random.rs
+standard = Linux getrandom(2)
+verify = cd host && cargo test --release --offline --lib random::
+recheck = 2027-04-23
+
+[json]
+files = host/src/json.rs
+standard = RFC 8259
+verify = cd host && cargo test --release --offline --lib json::
+recheck = 2027-04-23
+
+[kernel-loader]
+files = host/build.rs
+files = host/src/kernels.rs
+files = host/src/catalogue.rs
+files = host/src/tables.rs
+standard = FIPS 203 (August 2024), the zetas of Appendix A
+standard = rhoc's C ABI and kernel metadata (ρ at the commit in README.md)
+verify = cd host && cargo test --release --offline --lib tables::
+verify = cd host && cargo test --release --offline --test crosscheck --test threads
+recheck = 2027-04-23
+
+[ml-kem]
+files = host/src/lib.rs
+standard = FIPS 203 (August 2024)
+verify = cd host && cargo test --release --offline --test acvp --test openssl
+recheck = 2027-04-23
+
+[ml-dsa]
+files = host/src/mldsa.rs
+standard = FIPS 204 (August 2024)
+verify = cd host && cargo test --release --offline --test mldsa_acvp --test mldsa_openssl
+recheck = 2027-04-23
+
+[chacha20-poly1305]
+files = pkcs11/src/aead.rs
+standard = RFC 8439
+verify = cd pkcs11 && cargo test --release --offline --lib aead::
+recheck = 2027-04-23
+
+[argon2id]
+files = pkcs11/src/argon2.rs
+standard = RFC 9106
+standard = RFC 7693 (BLAKE2b)
+verify = cd pkcs11 && cargo test --release --offline --lib argon2::
+recheck = 2027-04-23
+
+[token-store]
+files = pkcs11/src/store.rs
+standard = SECURITY.md: the software token's storage
+verify = cd pkcs11 && cargo test --release --offline --lib store::
+recheck = 2027-04-23
+
+[pkcs11-module]
+files = pkcs11/build.rs
+files = pkcs11/src/lib.rs
+files = pkcs11/src/consts.rs
+files = pkcs11/src/testgen.rs
+files = pkcs11/src/bin/basis-token.rs
+files = pkcs11/*.c
+files = pkcs11/*.h
+files = pkcs11/gen_shim.py
+standard = PKCS #11 Specification Version 3.2 (OASIS)
+verify = cd pkcs11 && cargo test --release --offline
+verify = python3 -m unittest tests.test_pkcs11
+recheck = 2027-04-23
+
+[supply-chain]
+files = host/Cargo.toml
+files = pkcs11/Cargo.toml
+standard = the core takes no crate from outside (SECURITY.md)
+verify = python3 -m unittest tests.test_dependencies
+recheck = 2027-04-23
