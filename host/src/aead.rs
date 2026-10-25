@@ -182,7 +182,10 @@ fn tag(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], ct: &[u8]) -> [u8; 16] {
 
 /// The ciphertext of `msg`, the tag after it.
 pub fn seal(key: &[u8; 32], nonce: &[u8; 12], msg: &[u8], aad: &[u8]) -> Vec<u8> {
-    let mut out = msg.to_vec();
+    // Room for the tag from the start: growing the buffer for it would copy
+    // the whole ciphertext to a new one.
+    let mut out = Vec::with_capacity(msg.len() + 16);
+    out.extend_from_slice(msg);
     chacha20_xor(key, 1, nonce, &mut out);
     let t = tag(key, nonce, aad, &out);
     out.extend_from_slice(&t);

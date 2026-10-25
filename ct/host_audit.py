@@ -17,7 +17,8 @@ runtime split of a sweep into parts (`basis_NAME_rt_run`: the cell count,
 a shape, over the thread count), which divides public sizes only.
 Argon2id's functions, should the bench come to link them, are counted as
 exempt and not inspected: its addressing divides data derived from the
-password, as RFC 9106 specifies (SECURITY.md).
+password, as RFC 9106 specifies (SECURITY.md). The audit also fails if a
+secret path it is meant to cover (EXPECTED) is not in the binary.
 
     python3 ct/host_audit.py [BINARY]
 """
@@ -34,6 +35,15 @@ PUBLIC = re.compile(r"basis::tables|basis::catalogue|basis::kernels::Kernels>::l
                     r"basis::kernels::Kernel>::load|basis::sample_ntt|basis::matrix|"
                     r"basis::mldsa::expand_a|basis::mldsa::hint_unpack|"
                     r"^basis_\w+_rt_run$")
+# The secret paths of the operations the bench runs, which the binary must
+# hold as functions of their own: one gone from it (no longer called, or
+# inlined away) would leave its code unaudited, so its absence fails the
+# audit instead of passing quietly. ct::eq and wipe are always inlined into
+# these, and audited there.
+EXPECTED = ["basis::MlKem::keygen_internal", "basis::MlKem::encaps_internal",
+            "basis::MlKem::decaps_internal", "basis::mldsa::MlDsa::keygen_internal",
+            "basis::mldsa::MlDsa::sign_internal", "basis::mldsa::MlDsa::verify_internal",
+            "basis::hash::keccak_f1600", "basis::aead::seal", "basis::aead::open"]
 # Argon2id reads and divides by its password's data, as RFC 9106 has it
 # (SECURITY.md): named here, not audited.
 EXEMPT = re.compile(r"basis::argon2::")
@@ -47,7 +57,7 @@ def main():
                        cwd=ROOT / "host", check=True)
     asm = subprocess.run(["objdump", "-d", "--no-show-raw-insn", "-C", str(binary)],
                          capture_output=True, text=True, check=True).stdout
-    inspected, public, exempt, bad = 0, 0, 0, []
+    inspected, public, exempt, bad, names = 0, 0, 0, [], set()
     for body in re.split(r"\n(?=[0-9a-f]+ <)", asm):
         m = re.match(r"[0-9a-f]+ <(.*)>:", body)
         if not m or not OURS.search(m.group(1)):
@@ -57,7 +67,8 @@ def main():
             exempt += 1
             continue
         inspected += 1
-        divisions = [line.strip() for line in body.splitlines() if DIVISION.search(line)]
+        names.add(name)
+        divisions =[line.strip() for line in body.splitlines() if DIVISION.search(line)]
         if not divisions:
             continue
         if PUBLIC.search(name):
@@ -66,10 +77,13 @@ def main():
             bad.append((name, divisions))
     for name, divisions in bad:
         print(f"DIVISION in {name}:\n    " + "\n    ".join(divisions))
+    missing = [e for e in EXPECTED if e not in names]
+    for name in missing:
+        print(f"MISSING from the audited binary: {name}")
     print(f"host audit: {inspected} functions of the host (its hashes, comparisons and wiping among them); "
           f"{len(bad)} with a division on the secret path, {public} on public tables only, "
-          f"{exempt} of Argon2id exempt")
-    sys.exit(1 if bad or inspected == 0 else 0)
+          f"{exempt} of Argon2id exempt, {len(EXPECTED) - len(missing)} of {len(EXPECTED)} expected found")
+    sys.exit(1 if bad or missing or inspected == 0 else 0)
 
 
 if __name__ == "__main__":
