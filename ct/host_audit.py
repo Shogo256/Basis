@@ -6,7 +6,8 @@ masked subtraction and sizes its buffers without dividing. Every function of
 the host, which since it depends on no crate includes its own hashes,
 constant-time comparison and wiping, is disassembled from the release build of host/'s bench,
 which runs ML-KEM's KeyGen, Encaps and Decaps and ML-DSA's KeyGen, Sign and
-Verify; a div, idiv, divss or divsd in one of
+Verify; a div or idiv, or a floating-point division of either width,
+scalar or packed (divss, divsd, divps, divpd, and their v- forms), in one of
 them fails the audit, except in the functions that build the public tables
 and load the kernels (with what they instantiate: rustc 1.98 keeps the
 sort that orders the table rows by name, and its division, out of line),
@@ -29,7 +30,7 @@ PUBLIC = re.compile(r"basis::tables|basis::catalogue|basis::kernels::Kernels>::l
                     r"basis::kernels::Kernel>::load|basis::sample_ntt|basis::matrix|"
                     r"basis::mldsa::expand_a|basis::mldsa::hint_unpack|"
                     r"^basis_\w+_rt_run$")
-DIVISION = re.compile(r"\s(i?div[a-z]*|divs[sd])\s")
+DIVISION = re.compile(r"\s(v?i?div[a-z]*)\s")
 
 
 def main():

@@ -42,8 +42,10 @@ In scope:
 - Timing side channels are in Basis's scope. The kernels are compiled with
   `rhoc --constant-time`, which refuses a program that divides by a
   non-constant, branches on data or reads at a data-dependent position;
-  `ct/audit.py` checks the compiled kernels' machine code, in which no
-  division instruction remains, and `ct/host_audit.py` the Rust host's,
+  `ct/audit.py` reads the compiled kernels' machine code back: ML-DSA's
+  kernels keep no division instruction, and ML-KEM's keep one only in
+  compression, whose division by the constant q stays a single-precision
+  division (`divps`, `divss`); `ct/host_audit.py` checks the Rust host's,
   which has none on any path that handles a secret. Comparisons of secret
   values use the crate's own constant-time operations (`host/src/ct.rs`).
   `ct/dudect.py` measures the kernels that take secrets, a million calls
@@ -60,5 +62,8 @@ In scope:
   limit guessing through the module; against a copy of the token
   directory, the PINs are protected by Argon2id's cost. While the user is
   logged in, the master key and the keys in use are in the process's
-  memory. Hardware-backed key protection is
-  provided by a hardware token implementing the same PKCS#11 interface.
+  memory. Changing a PIN wraps the same master key under the new PIN, so
+  a copy of the token directory taken earlier still opens with the PIN it
+  had then; `C_InitToken` makes a new master key. Hardware-backed key
+  protection is provided by a hardware token implementing the same PKCS#11
+  interface.
