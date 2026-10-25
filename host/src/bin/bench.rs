@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! KeyGen, Encaps and Decaps of each ML-KEM parameter set, and KeyGen, Sign
 //! and Verify of each ML-DSA one, on one thread: the best and the median of
-//! `rounds` batches of `per` calls, per call. Then Encaps-768 on 1, 2, 4, ...
+//! `rounds` batches of `per` calls, per call. ChaCha20-Poly1305's seal and
+//! open of 64 KiB, in bytes per second. Then Encaps-768 on 1, 2, 4, ...
 //! threads at once: calls per second in all.
 //!
 //!     bench [ROUNDS [PER]]
 
 use std::time::Instant;
 
-use basis::{DsaParameterSet, MlDsa, MlKem, ParameterSet};
+use basis::{aead, DsaParameterSet, MlDsa, MlKem, ParameterSet};
 
 fn timed(rounds: usize, per: usize, mut f: impl FnMut()) -> (f64, f64) {
     for _ in 0..per {
@@ -59,6 +60,14 @@ fn main() {
         let us = |(b, m): (f64, f64)| format!("{:.1} / {:.1} us", b * 1e6, m * 1e6);
         println!("{:<12} KeyGen {:<18} Sign {:<20} Verify {}", p.name(), us(k), us(s), us(v));
     }
+
+    // A tenth of the calls per batch here too: each call is 64 KiB.
+    let (key, nonce, msg) = ([7u8; 32], [9u8; 12], vec![0u8; 1 << 16]);
+    let sealed = aead::seal(&key, &nonce, &msg, b"");
+    let s = timed(rounds, per_dsa, || drop(aead::seal(&key, &nonce, &msg, b"")));
+    let o = timed(rounds, per_dsa, || drop(aead::open(&key, &nonce, &sealed, b"").unwrap()));
+    let mbs = |(b, m): (f64, f64)| format!("{:.0} / {:.0} MB/s", msg.len() as f64 / b / 1e6, msg.len() as f64 / m / 1e6);
+    println!("ChaCha20-Poly1305, 64 KiB: seal {:<20} open {}", mbs(s), mbs(o));
 
     let kem = MlKem::new(ParameterSet::MlKem768).unwrap();
     let (ek, _) = kem.keygen().unwrap();

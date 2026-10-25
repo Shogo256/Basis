@@ -16,8 +16,9 @@ include = ["src/**", "build.rs", "kernels/*.rho", "README.md", "LICENSE"]
 # basis/kernels.py compiles them, and linked in as static libraries;
 # Kernels::load opens others from a directory with the C library's dlopen.
 # None: the crate is Rust's standard library and the kernels rhoc compiles.
-# Its hashes, randomness, constant-time operations, wiping and JSON are
-# written in src/ (hash.rs, random.rs, ct.rs, wipe.rs, json.rs).
+# Its hashes, randomness, constant-time operations, wiping, ChaCha20-Poly1305,
+# Argon2id and JSON are written in src/ (hash.rs, random.rs, ct.rs, wipe.rs,
+# aead.rs, argon2.rs, json.rs).
 [dependencies]
 
 [profile.release]

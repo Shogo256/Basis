@@ -23,7 +23,8 @@ In scope:
 - Memory safety, panics or crashes reachable through the `basis` crate's API
   or the PKCS#11 module's functions.
 - Timing: any running time, branch or memory access that depends on a
-  secret (a key, a shared secret, the signer's randomness).
+  secret (a key, a shared secret, the signer's randomness), except
+  Argon2id's, which depend on the PIN by design (below).
 - The PKCS#11 module's protection of keys: access to private objects without
   the user's PIN, keys readable from the token directory without a PIN,
   keys or PINs that survive their destruction or replacement.
@@ -50,6 +51,13 @@ In scope:
   values use the crate's own constant-time operations (`host/src/ct.rs`).
   `ct/dudect.py` measures the kernels that take secrets, a million calls
   each, with fixed and random secrets interleaved (Welch's t-test, as dudect).
+- Argon2id (`host/src/argon2.rs`), which turns the token's PINs into keys,
+  is not constant time, and is outside the timing property above: as RFC
+  9106 specifies, after the first half of its first pass the block each
+  step reads is chosen by data derived from the PIN, and its position is a
+  remainder of that data. Its protection of the PINs is its memory cost.
+  `ct/host_audit.py` names its functions as exempt instead of auditing
+  them.
 - Physical side channels (power, electromagnetic emanation, fault
   injection) are the concern of the hardware or system Basis is integrated
   into.

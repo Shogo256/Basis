@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 
 use basis::Zeroizing;
 
-use crate::{aead, argon2};
+use basis::{aead, argon2};
 
 pub type MasterKey = Zeroizing<[u8; 32]>;
 
@@ -83,7 +83,7 @@ fn seal(key: &[u8; 32], nonce: &[u8; 12], msg: &[u8], aad: &[u8]) -> Vec<u8> {
 }
 
 fn open(key: &[u8; 32], nonce: &[u8; 12], sealed: &[u8], aad: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
-    aead::open(key, nonce, sealed, aad).map(Zeroizing::new)
+    aead::open(key, nonce, sealed, aad)
 }
 
 impl Wrap {

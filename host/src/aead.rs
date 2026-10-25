@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! ChaCha20-Poly1305 (RFC 8439), written here from the RFC: what seals the
-//! token's master key and its stored objects (store.rs). A 32-byte key, a
-//! 12-byte nonce, the 16-byte tag after the ciphertext; the tag compared in
-//! constant time before anything is decrypted.
+//! PKCS#11 token's master key and its stored objects (pkcs11/src/store.rs).
+//! A 32-byte key, a 12-byte nonce, the 16-byte tag after the ciphertext;
+//! the tag compared in constant time before anything is decrypted, and the
+//! message handed back in a [`Zeroizing`] that overwrites it when dropped.
+
+use crate::Zeroizing;
 
 fn quarter(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
     s[a] = s[a].wrapping_add(s[b]);
@@ -173,7 +176,7 @@ fn tag(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], ct: &[u8]) -> [u8; 16] {
     mac.extend_from_slice(&(aad.len() as u64).to_le_bytes());
     mac.extend_from_slice(&(ct.len() as u64).to_le_bytes());
     let t = poly1305(&otk, &mac);
-    basis::wipe::wipe(&mut otk);
+    crate::wipe::wipe(&mut otk);
     t
 }
 
@@ -187,13 +190,13 @@ pub fn seal(key: &[u8; 32], nonce: &[u8; 12], msg: &[u8], aad: &[u8]) -> Vec<u8>
 }
 
 /// The message, if the tag is right; nothing is decrypted otherwise.
-pub fn open(key: &[u8; 32], nonce: &[u8; 12], sealed: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
+pub fn open(key: &[u8; 32], nonce: &[u8; 12], sealed: &[u8], aad: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     let n = sealed.len().checked_sub(16)?;
     let (ct, t) = sealed.split_at(n);
-    if !basis::ct::eq(&tag(key, nonce, aad, ct), t) {
+    if !crate::ct::eq(&tag(key, nonce, aad, ct), t) {
         return None;
     }
-    let mut out = ct.to_vec();
+    let mut out = Zeroizing::new(ct.to_vec());
     chacha20_xor(key, 1, nonce, &mut out);
     Some(out)
 }
@@ -242,7 +245,7 @@ mod tests {
                    3ff4def08e4b7a9de576d26586cec64b6116
                    1ae10b594f09e26a7e902ecbd0600691")
         );
-        assert_eq!(open(&key, &nonce, &sealed, &aad).unwrap(), msg);
+        assert_eq!(*open(&key, &nonce, &sealed, &aad).unwrap(), msg);
         let mut bad = sealed.clone();
         bad[0] ^= 1;
         assert!(open(&key, &nonce, &bad, &aad).is_none());

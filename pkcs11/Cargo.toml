@@ -12,10 +12,10 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-# Basis alone: Argon2id, BLAKE2b and ChaCha20-Poly1305 are written in
-# src/ (argon2.rs, aead.rs), the C side is compiled by build.rs with the
-# system's compiler, and the property tests draw their cases from SHAKE256
-# (src/testgen.rs).
+# Basis alone: Argon2id, BLAKE2b and ChaCha20-Poly1305 come from the basis
+# crate (host/src/argon2.rs, aead.rs), the C side is compiled by build.rs
+# with the system's compiler, and the property tests draw their cases from
+# SHAKE256 (src/testgen.rs).
 [dependencies]
 basis = { path = "../host" }
 

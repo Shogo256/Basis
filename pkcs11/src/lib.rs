@@ -27,8 +27,6 @@
 //! a master key that only the PINs unwrap. A private key's `CKA_VALUE` is
 //! sensitive and not extractable unless the template says otherwise.
 
-mod aead;
-mod argon2;
 mod consts;
 pub mod store;
 #[cfg(test)]

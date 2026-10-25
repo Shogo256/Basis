@@ -44,7 +44,7 @@ Security reports and the security properties: see [SECURITY.md](SECURITY.md).
 | Path | Contents |
 |---|---|
 | `kernels/` | The arithmetic in ρ: `mlkem.rho`, `mldsa.rho` |
-| `host/` | The `basis` Rust crate: ML-KEM and ML-DSA on the compiled kernels, with its own hashes, randomness and constant-time operations |
+| `host/` | The `basis` Rust crate: ML-KEM and ML-DSA on the compiled kernels, with its own hashes, randomness, constant-time operations, ChaCha20-Poly1305 and Argon2id |
 | `pkcs11/` | The PKCS#11 3.2 module and the `basis-token` tool |
 | `rustls/` | The rustls crypto provider |
 | `basis/` | The Python verification host and the FIPS 203/204 reference transcriptions |

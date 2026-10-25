@@ -94,16 +94,16 @@ verify = cd host && cargo test --release --offline --test mldsa_acvp --test mlds
 recheck = 2027-04-23
 
 [chacha20-poly1305]
-files = pkcs11/src/aead.rs
+files = host/src/aead.rs
 standard = RFC 8439
-verify = cd pkcs11 && cargo test --release --offline --lib aead::
+verify = cd host && cargo test --release --offline --lib aead::
 recheck = 2027-04-23
 
 [argon2id]
-files = pkcs11/src/argon2.rs
+files = host/src/argon2.rs
 standard = RFC 9106
 standard = RFC 7693 (BLAKE2b)
-verify = cd pkcs11 && cargo test --release --offline --lib argon2::
+verify = cd host && cargo test --release --offline --lib argon2::
 recheck = 2027-04-23
 
 [token-store]

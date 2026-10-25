@@ -5,8 +5,9 @@ operands (KyberSlash was a division of a secret); the host reduces mod q by a
 masked subtraction and sizes its buffers without dividing. Every function of
 the host, which since it depends on no crate includes its own hashes,
 constant-time comparison and wiping, is disassembled from the release build of host/'s bench,
-which runs ML-KEM's KeyGen, Encaps and Decaps and ML-DSA's KeyGen, Sign and
-Verify; a div or idiv, or a floating-point division of either width,
+which runs ML-KEM's KeyGen, Encaps and Decaps, ML-DSA's KeyGen, Sign and
+Verify, and ChaCha20-Poly1305's seal and open; a div or idiv, or a
+floating-point division of either width,
 scalar or packed (divss, divsd, divps, divpd, and their v- forms), in one of
 them fails the audit, except in the functions that build the public tables
 and load the kernels (with what they instantiate: rustc 1.98 keeps the
@@ -14,6 +15,9 @@ sort that orders the table rows by name, and its division, out of line),
 which see no secret, and each linked kernel's
 runtime split of a sweep into parts (`basis_NAME_rt_run`: the cell count,
 a shape, over the thread count), which divides public sizes only.
+Argon2id's functions, should the bench come to link them, are counted as
+exempt and not inspected: its addressing divides data derived from the
+password, as RFC 9106 specifies (SECURITY.md).
 
     python3 ct/host_audit.py [BINARY]
 """
@@ -30,6 +34,9 @@ PUBLIC = re.compile(r"basis::tables|basis::catalogue|basis::kernels::Kernels>::l
                     r"basis::kernels::Kernel>::load|basis::sample_ntt|basis::matrix|"
                     r"basis::mldsa::expand_a|basis::mldsa::hint_unpack|"
                     r"^basis_\w+_rt_run$")
+# Argon2id reads and divides by its password's data, as RFC 9106 has it
+# (SECURITY.md): named here, not audited.
+EXEMPT = re.compile(r"basis::argon2::")
 DIVISION = re.compile(r"\s(v?i?div[a-z]*)\s")
 
 
@@ -40,12 +47,15 @@ def main():
                        cwd=ROOT / "host", check=True)
     asm = subprocess.run(["objdump", "-d", "--no-show-raw-insn", "-C", str(binary)],
                          capture_output=True, text=True, check=True).stdout
-    inspected, public, bad = 0, 0, []
+    inspected, public, exempt, bad = 0, 0, 0, []
     for body in re.split(r"\n(?=[0-9a-f]+ <)", asm):
         m = re.match(r"[0-9a-f]+ <(.*)>:", body)
         if not m or not OURS.search(m.group(1)):
             continue
         name = m.group(1)
+        if EXEMPT.search(name):
+            exempt += 1
+            continue
         inspected += 1
         divisions = [line.strip() for line in body.splitlines() if DIVISION.search(line)]
         if not divisions:
@@ -57,7 +67,8 @@ def main():
     for name, divisions in bad:
         print(f"DIVISION in {name}:\n    " + "\n    ".join(divisions))
     print(f"host audit: {inspected} functions of the host (its hashes, comparisons and wiping among them); "
-          f"{len(bad)} with a division on the secret path, {public} on public tables only")
+          f"{len(bad)} with a division on the secret path, {public} on public tables only, "
+          f"{exempt} of Argon2id exempt")
     sys.exit(1 if bad or inspected == 0 else 0)
 
 

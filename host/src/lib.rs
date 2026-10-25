@@ -19,7 +19,9 @@
 //! kernels leave on the stack is overwritten by [`MlKem::zeroize`].
 //!
 //! The crate depends on nothing but Rust's standard library: its hashes
-//! ([`hash`]), randomness ([`random`]), constant-time operations, wiping
+//! ([`hash`]), randomness ([`random`]), constant-time operations, wiping,
+//! ChaCha20-Poly1305 ([`aead`]), Argon2id ([`argon2`], the one primitive
+//! here whose memory accesses depend on its secret, as RFC 9106 has them)
 //! and the JSON of the kernels' metadata ([`json`]) are written here.
 //!
 //! ```no_run
@@ -32,6 +34,8 @@
 //! kem.zeroize();
 //! ```
 
+pub mod aead;
+pub mod argon2;
 pub mod catalogue;
 pub mod ct;
 pub mod hash;

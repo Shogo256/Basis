@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Argon2id (RFC 9106) and the BLAKE2b it is built on (RFC 7693), written
-//! here from the RFCs: a PIN becomes a key by it (store.rs). Version 0x13,
-//! any number of lanes (computed one after another), no secret or
-//! associated data unless given.
+//! here from the RFCs: a PIN becomes a key by it (pkcs11/src/store.rs).
+//! Version 0x13, any number of lanes (computed one after another), no
+//! secret or associated data unless given.
+//!
+//! Not constant time, by design: after the first half of the first pass,
+//! the block each step reads is chosen by data derived from the password,
+//! and its position is a remainder of that data (`j2 % lanes`,
+//! `(begin + rel) % q`), as RFC 9106 §3.4 specifies. What Argon2id's
+//! output resists is guessing, and it does so by its memory cost; the
+//! timing property of SECURITY.md excepts it, and ct/host_audit.py names
+//! it rather than auditing it.
 
 // --------------------------------------------------------------- BLAKE2b
 
@@ -98,8 +106,8 @@ pub fn blake2b(parts: &[&[u8]], out: &mut [u8]) {
     }
     // The block held the input (a PIN, in Argon2's first call) and the state
     // determines the output: neither is left behind.
-    basis::wipe::wipe(&mut block);
-    basis::wipe::wipe(&mut h);
+    crate::wipe::wipe(&mut block);
+    crate::wipe::wipe(&mut h);
 }
 
 /// H' of RFC 9106 §3.3: BLAKE2b extended to any output length.
@@ -124,8 +132,8 @@ fn h_prime(parts: &[&[u8]], out: &mut [u8]) {
     let tail = out.len() - 32 * r;
     prev = v;
     blake2b(&[&prev], &mut out[32 * r..32 * r + tail]);
-    basis::wipe::wipe(&mut v);
-    basis::wipe::wipe(&mut prev);
+    crate::wipe::wipe(&mut v);
+    crate::wipe::wipe(&mut prev);
 }
 
 // ---------------------------------------------------------------- Argon2
@@ -244,7 +252,7 @@ pub fn argon2id(params: Params, password: &[u8], salt: &[u8], secret: &[u8], ad:
             let mut b = [0u8; 1024];
             h_prime(&[&h0, &(j as u32).to_le_bytes(), &(i as u32).to_le_bytes()], &mut b);
             mem[at(i, j)] = block_from(&b);
-            basis::wipe::wipe(&mut b);
+            crate::wipe::wipe(&mut b);
         }
     }
 
@@ -327,11 +335,11 @@ pub fn argon2id(params: Params, password: &[u8], salt: &[u8], secret: &[u8], ad:
     }
     let mut cb = block_bytes(&c);
     h_prime(&[&cb], out);
-    basis::wipe::wipe(&mut cb);
-    basis::wipe::wipe(&mut c);
-    basis::wipe::wipe(&mut h0);
+    crate::wipe::wipe(&mut cb);
+    crate::wipe::wipe(&mut c);
+    crate::wipe::wipe(&mut h0);
     for b in mem.iter_mut() {
-        basis::wipe::wipe(&mut b[..]);
+        crate::wipe::wipe(&mut b[..]);
     }
     Ok(())
 }
