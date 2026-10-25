@@ -1603,6 +1603,113 @@ pub fn list_objects(user_pin: Option<&[u8]>) -> Result<Vec<String>, Rv> {
     })
 }
 
+/// An attribute of the tool's own templates, pointing at `v`.
+fn attr<T>(type_: c_ulong, v: &T) -> Attribute {
+    Attribute { type_, value: v as *const T as *mut c_void, value_len: std::mem::size_of::<T>() as c_ulong }
+}
+
+/// An attribute pointing at the bytes `v`.
+fn bytes_attr(type_: c_ulong, v: &[u8]) -> Attribute {
+    Attribute { type_, value: v.as_ptr() as *mut c_void, value_len: v.len() as c_ulong }
+}
+
+/// The objects of `class` labelled `label`, in a logged-in session.
+fn find_labelled(h: Handle, class: c_ulong, label: &str) -> Result<Vec<Handle>, Rv> {
+    let check = |rv: Rv| if rv == CKR_OK { Ok(()) } else { Err(rv) };
+    let mut t = [attr(CKA_CLASS, &class), bytes_attr(CKA_LABEL, label.as_bytes())];
+    let mut found = [0 as Handle; 2];
+    let mut n: c_ulong = 0;
+    // SAFETY: the template and the handles are ours, of the lengths given.
+    unsafe {
+        check(basis_p11_FindObjectsInit(h, t.as_mut_ptr(), t.len() as c_ulong))?;
+        let r = check(basis_p11_FindObjects(h, found.as_mut_ptr(), found.len() as c_ulong, &mut n));
+        basis_p11_FindObjectsFinal(h);
+        r?;
+    }
+    Ok(found[..n as usize].to_vec())
+}
+
+/// The CKA_VALUE of a public object, by length query.
+fn public_value(h: Handle, object: Handle) -> Result<Vec<u8>, Rv> {
+    let check = |rv: Rv| if rv == CKR_OK { Ok(()) } else { Err(rv) };
+    let mut a = [Attribute { type_: CKA_VALUE, value: std::ptr::null_mut(), value_len: 0 }];
+    // SAFETY: one attribute of ours, asked for its length, then given room.
+    unsafe {
+        check(basis_p11_GetAttributeValue(h, object, a.as_mut_ptr(), 1))?;
+        let mut v = vec![0u8; a[0].value_len as usize];
+        a[0].value = v.as_mut_ptr() as *mut c_void;
+        check(basis_p11_GetAttributeValue(h, object, a.as_mut_ptr(), 1))?;
+        v.truncate(a[0].value_len as usize);
+        Ok(v)
+    }
+}
+
+/// Make an ML-DSA-65 key pair on the token, labelled `label`, the private
+/// key sensitive and kept under the user's PIN; give its public key. A
+/// label already used by a key pair is refused (CKR_ATTRIBUTE_VALUE_INVALID).
+pub fn new_signing_key(user_pin: &[u8], label: &str) -> Result<Vec<u8>, Rv> {
+    let check = |rv: Rv| if rv == CKR_OK { Ok(()) } else { Err(rv) };
+    alone(|h| {
+        // SAFETY: the PIN is ours, of the length given.
+        check(unsafe { basis_p11_Login(h, CKU_USER, user_pin.as_ptr() as *mut _, user_pin.len() as c_ulong) })?;
+        if !find_labelled(h, CKO_PRIVATE_KEY, label)?.is_empty() || !find_labelled(h, CKO_PUBLIC_KEY, label)?.is_empty() {
+            return Err(CKR_ATTRIBUTE_VALUE_INVALID);
+        }
+        let (yes, set): (u8, c_ulong) = (1, CKP_ML_DSA_65);
+        let mut public = [attr(CKA_TOKEN, &yes), attr(CKA_VERIFY, &yes), attr(CKA_PARAMETER_SET, &set), bytes_attr(CKA_LABEL, label.as_bytes())];
+        let mut private = [
+            attr(CKA_TOKEN, &yes),
+            attr(CKA_PRIVATE, &yes),
+            attr(CKA_SENSITIVE, &yes),
+            attr(CKA_SIGN, &yes),
+            bytes_attr(CKA_LABEL, label.as_bytes()),
+        ];
+        let mut m = Mechanism { mechanism: CKM_ML_DSA_KEY_PAIR_GEN, parameter: std::ptr::null_mut(), parameter_len: 0 };
+        let (mut pk, mut sk): (Handle, Handle) = (0, 0);
+        // SAFETY: the mechanism, templates and handles are ours.
+        check(unsafe {
+            basis_p11_GenerateKeyPair(h, &mut m, public.as_mut_ptr(), public.len() as c_ulong, private.as_mut_ptr(), private.len() as c_ulong, &mut pk, &mut sk)
+        })?;
+        public_value(h, pk)
+    })
+}
+
+/// The public key of the ML-DSA key pair labelled `label`.
+pub fn signing_public_key(label: &str) -> Result<Vec<u8>, Rv> {
+    alone(|h| match find_labelled(h, CKO_PUBLIC_KEY, label)?[..] {
+        [one] => public_value(h, one),
+        [] => Err(CKR_KEY_HANDLE_INVALID),
+        _ => Err(CKR_ATTRIBUTE_VALUE_INVALID),
+    })
+}
+
+/// `message` signed (ML-DSA, hedged, empty context) with the private key
+/// labelled `label`, after logging in with the user's PIN.
+pub fn sign_with(user_pin: &[u8], label: &str, message: &[u8]) -> Result<Vec<u8>, Rv> {
+    let check = |rv: Rv| if rv == CKR_OK { Ok(()) } else { Err(rv) };
+    alone(|h| {
+        // SAFETY: the PIN is ours, of the length given.
+        check(unsafe { basis_p11_Login(h, CKU_USER, user_pin.as_ptr() as *mut _, user_pin.len() as c_ulong) })?;
+        let key = match find_labelled(h, CKO_PRIVATE_KEY, label)?[..] {
+            [one] => one,
+            [] => return Err(CKR_KEY_HANDLE_INVALID),
+            _ => return Err(CKR_ATTRIBUTE_VALUE_INVALID),
+        };
+        let mut m = Mechanism { mechanism: CKM_ML_DSA, parameter: std::ptr::null_mut(), parameter_len: 0 };
+        // SAFETY: the mechanism, message and buffers are ours, of the
+        // lengths given; the length is asked first.
+        unsafe {
+            check(basis_p11_SignInit(h, &mut m, key))?;
+            let mut n: c_ulong = 0;
+            check(basis_p11_Sign(h, message.as_ptr() as *mut _, message.len() as c_ulong, std::ptr::null_mut(), &mut n))?;
+            let mut sig = vec![0u8; n as usize];
+            check(basis_p11_Sign(h, message.as_ptr() as *mut _, message.len() as c_ulong, sig.as_mut_ptr(), &mut n))?;
+            sig.truncate(n as usize);
+            Ok(sig)
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

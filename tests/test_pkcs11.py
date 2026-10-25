@@ -145,6 +145,47 @@ class Pkcs11Module(unittest.TestCase):
                                 "-in", "msg", "-out", "sig2.bin"], capture_output=True, cwd=tmp, env=env)
             self.assertNotEqual(r.returncode, 0)
 
+    def test_basis_token_signs_with_a_token_key(self):
+        """basis-token's signing commands: a key made on the token under the
+        user's PIN, a file signed with it, the signature checked by
+        basis-token and by OpenSSL alone (when it has ML-DSA), and refused
+        once the file, the signature or the PIN is wrong."""
+        build()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            token = tmp / "token"
+            self.assertEqual(basis_token(token, "init", "signing", stdin=f"{SO_PIN}\n{USER_PIN}\n").returncode, 0)
+            made = basis_token(token, "keygen", "reviewer", stdin=f"{USER_PIN}\n")
+            self.assertEqual(made.returncode, 0, made.stderr)
+            public = made.stdout.strip()
+            self.assertEqual(len(public), 2 * 1952)
+            self.assertEqual(basis_token(token, "public", "reviewer").stdout.strip(), public)
+            self.assertNotEqual(basis_token(token, "keygen", "reviewer", stdin=f"{USER_PIN}\n").returncode, 0)
+            (tmp / "reviewer.pub").write_text(public + "\n")
+            (tmp / "msg").write_bytes(b"steward review\npart kernels\n")
+            signed = basis_token(token, "sign", "reviewer", str(tmp / "msg"), stdin=f"{USER_PIN}\n")
+            self.assertEqual(signed.returncode, 0, signed.stderr)
+            sig = signed.stdout.strip()
+            self.assertEqual(len(sig), 2 * 3309)
+            ok = basis_token(token, "verify", str(tmp / "reviewer.pub"), str(tmp / "msg"), sig)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            (tmp / "other").write_bytes(b"steward review\npart kernelz\n")
+            self.assertEqual(basis_token(token, "verify", str(tmp / "reviewer.pub"), str(tmp / "other"), sig).returncode, 1)
+            flipped = sig[:-2] + format(int(sig[-2:], 16) ^ 1, "02x")
+            self.assertEqual(basis_token(token, "verify", str(tmp / "reviewer.pub"), str(tmp / "msg"), flipped).returncode, 1)
+            self.assertNotEqual(basis_token(token, "sign", "reviewer", str(tmp / "msg"), stdin="wrong-pin\n").returncode, 0)
+            # OpenSSL, from the raw key in a SubjectPublicKeyInfo of its own
+            # making (id-ml-dsa-65, 2.16.840.1.101.3.4.3.18).
+            listed = subprocess.run(["openssl", "list", "-signature-algorithms"], capture_output=True, text=True)
+            if "ML-DSA-65" in listed.stdout:
+                spki = bytes.fromhex("308207b2300b0609608648016503040312038207a100") + bytes.fromhex(public)
+                (tmp / "pub.der").write_bytes(spki)
+                (tmp / "sig.bin").write_bytes(bytes.fromhex(sig))
+                v = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey",
+                                    str(tmp / "pub.der"), "-rawin", "-in", str(tmp / "msg"), "-sigfile",
+                                    str(tmp / "sig.bin")], capture_output=True, text=True)
+                self.assertEqual(v.returncode, 0, v.stdout + v.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
