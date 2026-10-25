@@ -120,11 +120,18 @@ impl Wrap {
             return None;
         }
         let u = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+        // The costs a token file may ask for: a record altered to ask for
+        // terabytes or for lanes past Argon2's arithmetic is refused rather
+        // than tried.
+        let (m, t, p) = (u(16), u(20), u(24));
+        if !(1..=16).contains(&p) || !(8 * p..=1 << 21).contains(&m) || !(1..=16).contains(&t) {
+            return None;
+        }
         Some(Wrap {
             salt: b[..16].try_into().unwrap(),
-            m: u(16),
-            t: u(20),
-            p: u(24),
+            m,
+            t,
+            p,
             nonce: b[28..40].try_into().unwrap(),
             sealed: b[40..88].try_into().unwrap(),
         })
@@ -405,6 +412,16 @@ mod tests {
         assert!(w.unwrap(b"1235").is_none());
         let back = Wrap::parse(&w.bytes()).unwrap();
         assert_eq!(*back.unwrap(b"1234").unwrap(), *master);
+    }
+
+    #[test]
+    fn a_wrap_asking_for_out_of_range_costs_is_refused() {
+        let w = Wrap::new(&Zeroizing::new([7u8; 32]), b"1234").unwrap();
+        for (at, v) in [(16, u32::MAX), (16, 7), (20, 0), (20, 1000), (24, 0), (24, 0x2000_0001)] {
+            let mut b = w.bytes();
+            b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+            assert!(Wrap::parse(&b).is_none(), "offset {at} = {v}");
+        }
     }
 
     #[test]

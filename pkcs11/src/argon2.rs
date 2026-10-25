@@ -93,8 +93,13 @@ pub fn blake2b(parts: &[&[u8]], out: &mut [u8]) {
     block[fill..].fill(0);
     t += fill as u128;
     blake2b_compress(&mut h, &block, t, true);
-    let bytes: Vec<u8> = h.iter().flat_map(|x| x.to_le_bytes()).collect();
-    out.copy_from_slice(&bytes[..n]);
+    for (o, x) in out.chunks_mut(8).zip(h) {
+        o.copy_from_slice(&x.to_le_bytes()[..o.len()]);
+    }
+    // The block held the input (a PIN, in Argon2's first call) and the state
+    // determines the output: neither is left behind.
+    basis::wipe::wipe(&mut block);
+    basis::wipe::wipe(&mut h);
 }
 
 /// H' of RFC 9106 §3.3: BLAKE2b extended to any output length.
@@ -108,16 +113,19 @@ fn h_prime(parts: &[&[u8]], out: &mut [u8]) {
     }
     let r = out.len().div_ceil(32) - 2;
     let mut v = [0u8; 64];
+    let mut prev;
     blake2b(&all, &mut v);
     out[..32].copy_from_slice(&v[..32]);
     for i in 1..r {
-        let prev = v;
+        prev = v;
         blake2b(&[&prev], &mut v);
         out[32 * i..32 * i + 32].copy_from_slice(&v[..32]);
     }
     let tail = out.len() - 32 * r;
-    let prev = v;
+    prev = v;
     blake2b(&[&prev], &mut out[32 * r..32 * r + tail]);
+    basis::wipe::wipe(&mut v);
+    basis::wipe::wipe(&mut prev);
 }
 
 // ---------------------------------------------------------------- Argon2
@@ -185,8 +193,12 @@ fn compress(x: &Block, y: &Block) -> Block {
     q
 }
 
-fn block_bytes(b: &Block) -> Vec<u8> {
-    b.iter().flat_map(|w| w.to_le_bytes()).collect()
+fn block_bytes(b: &Block) -> [u8; 8 * BLOCK_WORDS] {
+    let mut out = [0u8; 8 * BLOCK_WORDS];
+    for (o, w) in out.chunks_mut(8).zip(b) {
+        o.copy_from_slice(&w.to_le_bytes());
+    }
+    out
 }
 
 fn block_from(bytes: &[u8]) -> Block {
@@ -209,7 +221,7 @@ pub struct Params {
 /// associated data), into `out` (at least 4 bytes).
 pub fn argon2id(params: Params, password: &[u8], salt: &[u8], secret: &[u8], ad: &[u8], out: &mut [u8]) -> Result<(), &'static str> {
     let Params { m, t, p } = params;
-    if p == 0 || t == 0 || m < 8 * p || out.len() < 4 || salt.len() < 8 {
+    if p == 0 || t == 0 || (m as u64) < 8 * p as u64 || out.len() < 4 || salt.len() < 8 {
         return Err("Argon2id parameters out of range");
     }
     const TYPE_ID: u32 = 2;
@@ -229,9 +241,10 @@ pub fn argon2id(params: Params, password: &[u8], salt: &[u8], secret: &[u8], ad:
 
     for i in 0..lanes {
         for j in 0..2 {
-            let mut b = vec![0u8; 1024];
+            let mut b = [0u8; 1024];
             h_prime(&[&h0, &(j as u32).to_le_bytes(), &(i as u32).to_le_bytes()], &mut b);
             mem[at(i, j)] = block_from(&b);
+            basis::wipe::wipe(&mut b);
         }
     }
 
@@ -315,6 +328,8 @@ pub fn argon2id(params: Params, password: &[u8], salt: &[u8], secret: &[u8], ad:
     let mut cb = block_bytes(&c);
     h_prime(&[&cb], out);
     basis::wipe::wipe(&mut cb);
+    basis::wipe::wipe(&mut c);
+    basis::wipe::wipe(&mut h0);
     for b in mem.iter_mut() {
         basis::wipe::wipe(&mut b[..]);
     }
@@ -345,5 +360,20 @@ mod tests {
         let mut tag = [0u8; 32];
         argon2id(Params { m: 32, t: 3, p: 4 }, &[1; 32], &[2; 16], &[3; 8], &[4; 12], &mut tag).unwrap();
         assert_eq!(hex(&tag), "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659");
+    }
+
+    #[test]
+    fn lanes_past_the_arithmetic_are_refused() {
+        // 8 * p overflows a u32 here; the check must not wrap past it.
+        let mut tag = [0u8; 32];
+        assert!(argon2id(Params { m: 64, t: 1, p: 0x2000_0001 }, b"pin", &[2; 16], b"", b"", &mut tag).is_err());
+    }
+
+    #[test]
+    fn short_and_long_outputs_agree_with_blake2b() {
+        // RFC 7693's "abc" at 32 bytes, through the chunked output.
+        let mut o = [0u8; 32];
+        blake2b(&[b"abc"], &mut o);
+        assert_eq!(hex(&o), "bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319");
     }
 }

@@ -331,21 +331,23 @@ const STORED: [c_ulong; 15] = [
 
 /// An object's attributes as stored: type, length, value, in turn.
 fn object_body(o: &Object) -> Zeroizing<Vec<u8>> {
-    let mut b = Zeroizing::new(Vec::new());
-    for ty in STORED {
-        let v = match ty {
-            CKA_VALUE => Ok(o.value.to_vec()),
-            _ => attribute(o, ty),
-        };
-        if let Ok(v) = v {
-            let v = Zeroizing::new(v);
-            // Eight bytes wherever the file is read: a CK_ULONG is four on
-            // some platforms.
-            #[allow(clippy::unnecessary_cast)]
-            b.extend_from_slice(&(ty as u64).to_le_bytes());
-            b.extend_from_slice(&(v.len() as u32).to_le_bytes());
-            b.extend_from_slice(&v);
-        }
+    let values: Vec<(c_ulong, Zeroizing<Vec<u8>>)> = STORED
+        .into_iter()
+        .filter_map(|ty| match ty {
+            CKA_VALUE => Some((ty, Zeroizing::new(o.value.to_vec()))),
+            _ => attribute(o, ty).ok().map(|v| (ty, v)),
+        })
+        .collect();
+    // Built at its length: a buffer regrown would leave the key behind in
+    // the one it outgrew.
+    let mut b = Zeroizing::new(Vec::with_capacity(values.iter().map(|(_, v)| 12 + v.len()).sum()));
+    for (ty, v) in &values {
+        // Eight bytes wherever the file is read: a CK_ULONG is four on
+        // some platforms.
+        #[allow(clippy::unnecessary_cast)]
+        b.extend_from_slice(&(*ty as u64).to_le_bytes());
+        b.extend_from_slice(&(v.len() as u32).to_le_bytes());
+        b.extend_from_slice(v);
     }
     b
 }
@@ -355,14 +357,14 @@ fn parse_object(mut b: &[u8]) -> Option<Object> {
     while !b.is_empty() {
         let ty = u64::from_le_bytes(b.get(..8)?.try_into().ok()?) as c_ulong;
         let n = u32::from_le_bytes(b.get(8..12)?.try_into().ok()?) as usize;
-        map.insert(ty, b.get(12..12 + n)?.to_vec());
+        map.insert(ty, Zeroizing::new(b.get(12..12 + n)?.to_vec()));
         b = &b[12 + n..];
     }
     let t = Template(map);
     let class = t.ulong(CKA_CLASS).ok()??;
     let key_type = t.ulong(CKA_KEY_TYPE).ok()??;
     let kind = if key_type == CKK_GENERIC_SECRET { Kind::Secret } else { Kind::from(key_type, t.ulong(CKA_PARAMETER_SET).ok()??)? };
-    let mut o = object(class, kind, Zeroizing::new(t.bytes(CKA_VALUE)), &t, t.bool(CKA_LOCAL, false).ok()?, 0).ok()?;
+    let mut o = object(class, kind, t.secret(CKA_VALUE), &t, t.bool(CKA_LOCAL, false).ok()?, 0).ok()?;
     o.session = None;
     o.token = true;
     Some(o)
@@ -379,7 +381,9 @@ fn with_state<F: FnOnce(&mut State) -> Rv>(f: F) -> Rv {
 }
 
 /// The attributes of a template, by type.
-struct Template(BTreeMap<c_ulong, Vec<u8>>);
+/// A template's attributes; the values are wiped when it is dropped, as
+/// CKA_VALUE may be a key.
+struct Template(BTreeMap<c_ulong, Zeroizing<Vec<u8>>>);
 
 impl Template {
     /// # Safety
@@ -394,11 +398,11 @@ impl Template {
             return Err(CKR_ARGUMENTS_BAD);
         }
         for a in std::slice::from_raw_parts(templ, count as usize) {
-            let bytes = if a.value.is_null() || a.value_len == 0 {
+            let bytes = Zeroizing::new(if a.value.is_null() || a.value_len == 0 {
                 Vec::new()
             } else {
                 std::slice::from_raw_parts(a.value as *const u8, a.value_len as usize).to_vec()
-            };
+            });
             map.insert(a.type_, bytes);
         }
         Ok(Template(map))
@@ -423,7 +427,12 @@ impl Template {
     }
 
     fn bytes(&self, t: c_ulong) -> Vec<u8> {
-        self.0.get(&t).cloned().unwrap_or_default()
+        self.0.get(&t).map(|b| b.to_vec()).unwrap_or_default()
+    }
+
+    /// A value that may be a key, kept wiped.
+    fn secret(&self, t: c_ulong) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(self.bytes(t))
     }
 }
 
@@ -642,12 +651,16 @@ fn try_pin(s: &State, who: c_ulong, pin: &[u8]) -> Result<(Token, MasterKey), Rv
         return Err(CKR_PIN_LOCKED);
     }
     let wrap = if who == CKU_SO { Some(&token.so) } else { token.user.as_ref() };
-    let wrap = wrap.ok_or(CKR_USER_PIN_NOT_INITIALIZED)?;
+    let wrap = wrap.ok_or(CKR_USER_PIN_NOT_INITIALIZED)?.clone();
+    // The try is counted before it is made, so that a process stopped
+    // between the two (a crash, or a kill timed on the outcome) still
+    // spends it; a right PIN takes the count back to zero after.
+    let set = |token: &mut Token, n: u8| if who == CKU_SO { token.so_fails = n } else { token.user_fails = n };
+    set(&mut token, fails + 1);
+    s.store.write_token(&token).map_err(|_| CKR_DEVICE_ERROR)?;
     let master = wrap.unwrap(pin);
-    let count = if who == CKU_SO { &mut token.so_fails } else { &mut token.user_fails };
-    let before = *count;
-    *count = if master.is_some() { 0 } else { before + 1 };
-    if *count != before {
+    if master.is_some() {
+        set(&mut token, 0);
         s.store.write_token(&token).map_err(|_| CKR_DEVICE_ERROR)?;
     }
     // The attempt that uses the last try is still only incorrect; the
@@ -868,7 +881,7 @@ pub unsafe extern "C" fn basis_p11_CreateObject(session: Handle, templ: *mut Att
         }
         let class = tri!(tri!(t.ulong(CKA_CLASS)).ok_or(CKR_TEMPLATE_INCOMPLETE));
         let key_type = tri!(tri!(t.ulong(CKA_KEY_TYPE)).ok_or(CKR_TEMPLATE_INCOMPLETE));
-        let value = Zeroizing::new(t.bytes(CKA_VALUE));
+        let value = t.secret(CKA_VALUE);
         let kind = if class == CKO_SECRET_KEY && key_type == CKK_GENERIC_SECRET {
             Kind::Secret
         } else if class == CKO_PUBLIC_KEY || class == CKO_PRIVATE_KEY {
@@ -913,9 +926,10 @@ fn ul(v: c_ulong) -> Vec<u8> {
     v.to_ne_bytes().to_vec()
 }
 
-/// An attribute's value, or the error for it alone.
-fn attribute(o: &Object, t: c_ulong) -> Result<Vec<u8>, Rv> {
-    Ok(match t {
+/// An attribute's value, or the error for it alone; wiped when dropped, as
+/// CKA_VALUE may be a key.
+fn attribute(o: &Object, t: c_ulong) -> Result<Zeroizing<Vec<u8>>, Rv> {
+    Ok(Zeroizing::new(match t {
         CKA_CLASS => ul(o.class),
         CKA_KEY_TYPE => ul(o.kind.key_type()),
         CKA_PARAMETER_SET => ul(o.kind.parameter_set().ok_or(CKR_ATTRIBUTE_TYPE_INVALID)?),
@@ -939,7 +953,7 @@ fn attribute(o: &Object, t: c_ulong) -> Result<Vec<u8>, Rv> {
         CKA_ENCAPSULATE => flag(o.encapsulate),
         CKA_DECAPSULATE => flag(o.decapsulate),
         _ => return Err(CKR_ATTRIBUTE_TYPE_INVALID),
-    })
+    }))
 }
 
 /// # Safety
@@ -951,7 +965,10 @@ pub unsafe extern "C" fn basis_p11_GetAttributeValue(session: Handle, object: Ha
             return CKR_SESSION_HANDLE_INVALID;
         }
         let Some(o) = s.object(object) else { return CKR_OBJECT_HANDLE_INVALID };
-        if count > 0 && templ.is_null() {
+        if count == 0 {
+            return CKR_OK;
+        }
+        if templ.is_null() {
             return CKR_ARGUMENTS_BAD;
         }
         // Every attribute is answered; the call's result is the last error
@@ -994,7 +1011,7 @@ pub unsafe extern "C" fn basis_p11_FindObjectsInit(session: Handle, templ: *mut 
             .objects
             .iter()
             .filter(|(_, o)| s.visible(o))
-            .filter(|(_, o)| t.0.iter().all(|(&ty, want)| attribute(o, ty).is_ok_and(|v| &v == want)))
+            .filter(|(_, o)| t.0.iter().all(|(&ty, want)| attribute(o, ty).is_ok_and(|v| basis::ct::eq(&v, want))))
             .map(|(&h, _)| h)
             .collect();
         let Some(sess) = s.sessions.get_mut(&session) else { return CKR_SESSION_HANDLE_INVALID };
@@ -1352,7 +1369,10 @@ pub unsafe extern "C" fn basis_p11_VerifyFinal(session: Handle, signature: *mut 
 // ------------------------------------------------------------- encapsulation
 
 /// The new secret key object holding a shared secret.
-fn secret(s: &mut State, session: Handle, t: &Template, value: &[u8]) -> Result<Handle, Rv> {
+/// A generic secret holding `value`. One derived from a private object is
+/// private unless the template says otherwise, so that it goes with the
+/// login that made it rather than outliving it.
+fn secret(s: &mut State, session: Handle, t: &Template, value: &[u8], from_private: bool) -> Result<Handle, Rv> {
     if let Some(class) = t.ulong(CKA_CLASS)? {
         if class != CKO_SECRET_KEY {
             return Err(CKR_TEMPLATE_INCONSISTENT);
@@ -1363,7 +1383,10 @@ fn secret(s: &mut State, session: Handle, t: &Template, value: &[u8]) -> Result<
             return Err(CKR_TEMPLATE_INCONSISTENT);
         }
     }
-    let o = object(CKO_SECRET_KEY, Kind::Secret, Zeroizing::new(value.to_vec()), t, true, session)?;
+    let mut o = object(CKO_SECRET_KEY, Kind::Secret, Zeroizing::new(value.to_vec()), t, true, session)?;
+    if from_private && !t.0.contains_key(&CKA_PRIVATE) {
+        o.private = true;
+    }
     s.admit(&o)?;
     s.add(o)
 }
@@ -1414,7 +1437,7 @@ pub unsafe extern "C" fn basis_p11_EncapsulateKey(
             return CKR_ARGUMENTS_BAD;
         }
         let (shared, ct) = tri!(tri!(kem(set)).encaps(&ek).map_err(|_| CKR_FUNCTION_FAILED));
-        let h = tri!(secret(s, session, &t, &shared[..]));
+        let h = tri!(secret(s, session, &t, &shared[..], false));
         std::ptr::copy_nonoverlapping(ct.as_ptr(), ciphertext, ct.len());
         *ciphertext_len = ct.len() as c_ulong;
         *key = h;
@@ -1449,9 +1472,9 @@ pub unsafe extern "C" fn basis_p11_DecapsulateKey(
             return CKR_SESSION_HANDLE_INVALID;
         }
         tri!(s.live(private_key));
-        let (set, dk) = match s.object(private_key) {
+        let (set, dk, private) = match s.object(private_key) {
             Some(o) if o.class == CKO_PRIVATE_KEY => match o.kind {
-                Kind::Kem(set) if o.decapsulate => (set, Zeroizing::new(o.value.to_vec())),
+                Kind::Kem(set) if o.decapsulate => (set, Zeroizing::new(o.value.to_vec()), o.private),
                 Kind::Kem(_) => return CKR_KEY_FUNCTION_NOT_PERMITTED,
                 _ => return CKR_KEY_TYPE_INCONSISTENT,
             },
@@ -1464,7 +1487,7 @@ pub unsafe extern "C" fn basis_p11_DecapsulateKey(
         }
         let ct = std::slice::from_raw_parts(ciphertext, len);
         let shared = tri!(tri!(kem(set)).decaps(&dk, ct).map_err(|_| CKR_FUNCTION_FAILED));
-        let h = tri!(secret(s, session, &t, &shared[..]));
+        let h = tri!(secret(s, session, &t, &shared[..], private));
         *key = h;
         CKR_OK
     })
@@ -1476,9 +1499,11 @@ pub unsafe extern "C" fn basis_p11_DecapsulateKey(
 ///
 /// # Safety
 /// If `raw` is an address, it points to a readable CK_ULONG.
-unsafe fn ciphertext_length(raw: *mut c_ulong, _expected: usize) -> usize {
+unsafe fn ciphertext_length(raw: *mut c_ulong, expected: usize) -> usize {
     let as_value = raw as usize;
-    if as_value <= 1 << 16 {
+    // A wrong length passed by value is refused by the caller's check, not
+    // read through: only an aligned address far above any length is one.
+    if as_value == expected || as_value <= 1 << 16 || !as_value.is_multiple_of(std::mem::align_of::<c_ulong>()) {
         as_value
     } else {
         *raw as usize
@@ -1598,6 +1623,10 @@ mod tests {
         unsafe {
             assert_eq!(ciphertext_length(1088 as *mut c_ulong, 1088), 1088);
             assert_eq!(ciphertext_length(&mut n, 1088), 1088);
+            // A wrong length by value, large and not an aligned address, is
+            // taken as the length (and refused), not read through.
+            assert_eq!(ciphertext_length(0x20001 as *mut c_ulong, 1088), 0x20001);
+            assert_eq!(ciphertext_length(1089 as *mut c_ulong, 1088), 1089);
         }
     }
 
@@ -1642,6 +1671,8 @@ mod tests {
             // Attributes: length query, too small, exact, several at once.
             let mut q = [Attribute { type_: CKA_VALUE, value: std::ptr::null_mut(), value_len: 0 }];
             assert_eq!(basis_p11_GetAttributeValue(s, pk1, q.as_mut_ptr(), 1), CKR_OK);
+            // No attributes asked for, and no template: nothing to read.
+            assert_eq!(basis_p11_GetAttributeValue(s, pk1, std::ptr::null_mut(), 0), CKR_OK);
             assert_eq!(q[0].value_len as usize, dsa_pk);
             let mut small = vec![0u8; dsa_pk - 1];
             q[0] = Attribute { type_: CKA_VALUE, value: small.as_mut_ptr() as *mut c_void, value_len: small.len() as c_ulong };
