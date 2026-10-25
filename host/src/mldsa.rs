@@ -619,7 +619,8 @@ impl MlDsa {
         message(m, ctx, Some(ph)).is_ok_and(|mp| self.verify_internal(pk, &mp, sigma))
     }
 
-    /// Overwrite the stack the kernels' calls used.
+    /// Overwrite the stack the kernels' calls used, on the calling
+    /// thread's stack: call it on each thread that used the key.
     pub fn zeroize(&self) {
         self.kernels.zeroize();
     }

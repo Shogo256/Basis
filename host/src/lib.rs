@@ -382,7 +382,10 @@ impl MlKem {
         (ek, byte_encode(12, &s_hat))
     }
 
-    fn pke_encrypt(&self, ek: &[u8], m: &[u8], r: &[u8]) -> Vec<u8> {
+    /// K-PKE.Encrypt. The ciphertext is a secret in Decaps, where it is
+    /// the re-encryption of the decrypted message; it is built at its
+    /// length in a buffer that is wiped, never regrown.
+    fn pke_encrypt(&self, ek: &[u8], m: &[u8], r: &[u8]) -> Secret {
         let (k, eta1, eta2, du, dv) = self.set.params();
         let t_hat = byte_decode(12, &ek[..384 * k], k);
         let a_t = matrix(&ek[384 * k..384 * k + 32], k, true);
@@ -394,7 +397,8 @@ impl MlKem {
         let u = self.add(&self.intt(&self.matvec(&a_t, &y_hat, &zero_k)), &e1);
         let mu = self.decompress(1, &byte_decode(1, m, 1));
         let v = self.add(&self.add(&self.intt(&self.inner(&t_hat, &y_hat, &zero_1)), &e2), &mu);
-        let mut c = byte_encode(du, &self.compress(du, &u)).to_vec();
+        let mut c = Zeroizing::new(Vec::with_capacity(self.set.ciphertext_len()));
+        c.extend_from_slice(&byte_encode(du, &self.compress(du, &u)));
         c.extend_from_slice(&byte_encode(dv, &self.compress(dv, &v)));
         c
     }
@@ -438,9 +442,13 @@ impl MlKem {
 
     /// Algorithm 17, from the message m: (K, c). `ek` must have passed the
     /// check of §7.2.
+    ///
+    /// # Panics
+    /// If `ek` is not an encapsulation key's length.
     pub fn encaps_internal(&self, ek: &[u8], m: &[u8; 32]) -> (SharedKey, Vec<u8>) {
+        assert_eq!(ek.len(), self.set.encapsulation_key_len(), "encaps_internal: ek's length");
         let (key, r) = g(&[m, &h(ek)]);
-        let c = self.pke_encrypt(ek, m, &r);
+        let c = self.pke_encrypt(ek, m, &r).to_vec();
         let mut k = Zeroizing::new([0u8; 32]);
         k.copy_from_slice(&key);
         (k, c)
@@ -449,7 +457,12 @@ impl MlKem {
     /// Algorithm 18. `dk` and `c` must have passed the checks of §7.3. A
     /// ciphertext that does not re-encrypt to itself gives J(z || c), and
     /// which of the two keys is returned is chosen without a branch.
+    ///
+    /// # Panics
+    /// If `dk` or `c` is not of its length.
     pub fn decaps_internal(&self, dk: &[u8], c: &[u8]) -> SharedKey {
+        assert_eq!(dk.len(), self.set.decapsulation_key_len(), "decaps_internal: dk's length");
+        assert_eq!(c.len(), self.set.ciphertext_len(), "decaps_internal: c's length");
         let k = self.set.params().0;
         let (dk_pke, ek_pke) = (&dk[..384 * k], &dk[384 * k..768 * k + 32]);
         let (hash, z) = (&dk[768 * k + 32..768 * k + 64], &dk[768 * k + 64..768 * k + 96]);
@@ -490,7 +503,9 @@ impl MlKem {
 
     /// Overwrite the stack the kernels' calls used: call it when a key is
     /// discarded. Every kernel of every parameter set is cleared, from the
-    /// depth this call runs at.
+    /// depth this call runs at, on the calling thread's stack: a kernel runs
+    /// on the stack of the thread that calls it, so call this on each
+    /// thread that used the key.
     pub fn zeroize(&self) {
         self.kernels.zeroize();
     }

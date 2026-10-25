@@ -244,6 +244,8 @@ impl Kernel {
             scratch.resize(total, 0.0);
         }
         let base = scratch.as_mut_ptr();
+        // Wiped however the call ends, a failed check of a length included.
+        let _wipe = WipeOnDrop(base, total);
         let mut table: Vec<*mut c_void> = Vec::with_capacity(self.slots.len());
         for (slot, &at) in self.slots.iter().zip(&offsets) {
             table.push(match slot {
@@ -278,14 +280,10 @@ impl Kernel {
                 }
             }
         }
-        // SAFETY: the scratch is ours and `total` cells long; the fence
-        // keeps the writes from being dropped as dead before the next use.
-        unsafe { std::ptr::write_bytes(base, 0, total) };
-        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
     }
 
     /// `rho_kernel_zeroize`: overwrite the stack the kernel's calls used,
-    /// from the depth this call runs at.
+    /// from the depth this call runs at, on the calling thread's stack.
     pub fn zeroize(&self) {
         let _held = self.lock.as_ref().map(|l| l.lock().unwrap_or_else(|e| e.into_inner()));
         unsafe { (self.zeroize)() }
@@ -319,6 +317,19 @@ struct Tables {
     f32: [Rows<f32>; 2],
 }
 
+/// A single-precision scratch, zeroed when dropped.
+struct WipeOnDrop(*mut f32, usize);
+
+impl Drop for WipeOnDrop {
+    fn drop(&mut self) {
+        // SAFETY: the scratch call_single holds, `self.1` cells long, still
+        // alive; the fence keeps the writes from being dropped as dead
+        // before the next use.
+        unsafe { std::ptr::write_bytes(self.0, 0, self.1) };
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 impl Tables {
     fn of(&self, dsa: bool) -> (&Rows<f64>, &Rows<f32>) {
         (&self.f64[usize::from(dsa)], &self.f32[usize::from(dsa)])
@@ -328,7 +339,12 @@ impl Tables {
 impl Kernels {
     /// Load every `NAME.so` in `dir`; a kernel whose name starts `dsa_` is
     /// ML-DSA's and reads ML-DSA's tables, any other ML-KEM's.
-    pub fn load(dir: &Path) -> Result<Kernels, String> {
+    ///
+    /// # Safety
+    /// Loading a shared library runs its code, and each kernel is called
+    /// with buffers sized by the metadata it carries: every `.so` in `dir`
+    /// must be a kernel rhoc compiled from Basis's programs.
+    pub unsafe fn load(dir: &Path) -> Result<Kernels, String> {
         let tables = Kernels::tables();
         let mut kernels = BTreeMap::new();
         let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
