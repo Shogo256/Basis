@@ -46,8 +46,10 @@ impl Wipe for String {
     }
 }
 
-/// A value wiped when dropped.
-#[derive(Clone, Default, PartialEq, Eq)]
+/// A value wiped when dropped. It has no `==`: equality on a secret takes
+/// time that depends on where the values first differ; compare the bytes
+/// with `ct::eq` instead.
+#[derive(Clone, Default)]
 pub struct Zeroizing<T: Wipe>(T);
 
 impl<T: Wipe> Zeroizing<T> {
