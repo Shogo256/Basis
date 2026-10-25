@@ -5,7 +5,6 @@ __pycache__/
 /check/target/
 /host/target/
 /pkcs11/target/
-/.claude/
 /formal/tla/states/
 /host/kernels/
 /host/LICENSE
