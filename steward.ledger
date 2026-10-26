@@ -1,5 +1,7 @@
 # Basis's own code, the part each piece belongs to, the standard it
-# follows and the checks that keep it. Kept by Steward (../Steward).
+# follows and the checks that keep it. Kept by Steward (../Steward), for
+# its checks: `steward verify`. No reviews are kept: Basis has one author,
+# who is also the only one who writes to it.
 # Run inside the development shell (nix develop path:.), with rhoc built.
 
 project = Basis
