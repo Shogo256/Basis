@@ -422,20 +422,29 @@ impl MlDsa {
 
     // Encodings (Algorithms 22-28) -------------------------------------------------------
 
-    fn sk_decode(&self, sk: &[u8]) -> (Secret, Secret, Secret, Poly, Poly, Poly) {
+    /// Algorithm 25; None when a coefficient of s1 or s2 is outside
+    /// [-η, η], as in no key Algorithm 6 makes. Every coefficient is
+    /// checked without a branch: only the outcome is branched on.
+    fn sk_decode(&self, sk: &[u8]) -> Option<(Secret, Secret, Secret, Poly, Poly, Poly)> {
         let P { k, l, eta, .. } = self.p;
         let e = eta_bits(eta);
         let (rho, key, tr) = (&sk[..32], &sk[32..64], &sk[64..128]);
         let mut at = 128;
-        let mut take = |rows: usize, bits: usize, offset: i64| -> Poly {
+        // Negative once a packed value exceeds its largest, 2η for s1 and s2.
+        let mut over = 0i64;
+        let mut take = |rows: usize, bits: usize, offset: i64, largest: i64| -> Poly {
             let v = unpack(&sk[at..at + 32 * bits * rows], bits, rows * N);
             at += 32 * bits * rows;
+            over |= v.iter().fold(0, |acc, &x| acc | (largest - x));
             Zeroizing::new(v.iter().map(|&x| mod_q(offset - x)).collect())
         };
-        let s1 = take(l, e, eta);
-        let s2 = take(k, e, eta);
-        let t0 = take(k, 13, 4096);
-        (Zeroizing::new(rho.to_vec()), Zeroizing::new(key.to_vec()), Zeroizing::new(tr.to_vec()), s1, s2, t0)
+        let s1 = take(l, e, eta, 2 * eta);
+        let s2 = take(k, e, eta, 2 * eta);
+        let t0 = take(k, 13, 4096, 8191);
+        if over < 0 {
+            return None;
+        }
+        Some((Zeroizing::new(rho.to_vec()), Zeroizing::new(key.to_vec()), Zeroizing::new(tr.to_vec()), s1, s2, t0))
     }
 
     fn w1_encode(&self, w1: &[f64]) -> Vec<u8> {
@@ -477,7 +486,7 @@ impl MlDsa {
     }
 
     /// Algorithm 7, with M' formatted by the caller; Err when `sk` is not a
-    /// secret key's length.
+    /// secret key's length, or its s1 or s2 is out of range.
     pub fn sign_internal(&self, sk: &[u8], m_prime: &[u8], rnd: &[u8; 32]) -> Result<Vec<u8>, Error> {
         if sk.len() != self.set.secret_key_len() {
             return Err(Error::Key);
@@ -493,7 +502,9 @@ impl MlDsa {
             return Err(Error::Key);
         }
         let beta = tau as i64 * eta;
-        let (rho, key, _tr, s1, s2, t0) = self.sk_decode(sk);
+        let Some((rho, key, _tr, s1, s2, t0)) = self.sk_decode(sk) else {
+            return Err(Error::Key);
+        };
         let (s1_hat, s2_hat, t0_hat) = (self.ntt(&s1), self.ntt(&s2), self.ntt(&t0));
         let a = expand_a(&rho, k, l);
         let rho_pp = h(&[&key, rnd, mu], 64);

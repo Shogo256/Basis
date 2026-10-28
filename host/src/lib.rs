@@ -112,7 +112,8 @@ pub enum Error {
     DecapsulationInput,
     /// The operating system gave no randomness.
     Randomness,
-    /// A key of the wrong length (ML-DSA).
+    /// A key of the wrong length, or a secret key whose s1 or s2 has a
+    /// coefficient outside [-η, η] (ML-DSA).
     Key,
     /// A context longer than 255 bytes (ML-DSA).
     Context,
@@ -125,7 +126,7 @@ impl std::fmt::Display for Error {
             Error::EncapsulationKey => write!(f, "the encapsulation key fails the modulus check"),
             Error::DecapsulationInput => write!(f, "the decapsulation key or the ciphertext fails the checks"),
             Error::Randomness => write!(f, "no randomness from the operating system"),
-            Error::Key => write!(f, "a key of the wrong length"),
+            Error::Key => write!(f, "a key of the wrong length, or a secret key out of range"),
             Error::Context => write!(f, "a context longer than 255 bytes"),
         }
     }
