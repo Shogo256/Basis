@@ -87,18 +87,21 @@ recheck = 2027-04-23
 files = host/src/lib.rs
 standard = FIPS 203 (August 2024)
 verify = cd host && cargo test --release --offline --test acvp --test openssl
+verify = cd host && cargo test --release --offline --test wycheproof ml_kem
 recheck = 2027-04-23
 
 [ml-dsa]
 files = host/src/mldsa.rs
 standard = FIPS 204 (August 2024)
 verify = cd host && cargo test --release --offline --test mldsa_acvp --test mldsa_openssl
+verify = cd host && cargo test --release --offline --test wycheproof ml_dsa
 recheck = 2027-04-23
 
 [chacha20-poly1305]
 files = host/src/aead.rs
 standard = RFC 8439
 verify = cd host && cargo test --release --offline --lib aead::
+verify = cd host && cargo test --release --offline --test wycheproof chacha20
 recheck = 2027-04-23
 
 [argon2id]

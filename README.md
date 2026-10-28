@@ -30,7 +30,9 @@ available to applications as a PKCS#11 3.2 module.
 - **Hardware reference**: ρ also emits the kernels as SystemVerilog; the
   circuits are checked against the CPU kernels on every test vector, and
   their arithmetic is proved with SymbiYosys.
-- **Verification**: NIST's ACVP vectors and OpenSSL interoperability; the
+- **Verification**: NIST's ACVP vectors, Wycheproof's for ML-KEM, ML-DSA
+  and ChaCha20-Poly1305 (3188 cases, invalid inputs among them), and
+  OpenSSL interoperability; the
   hand-written primitives against their standards' test vectors and
   Python's hashlib; proofs
   in Lean and Rocq that the kernels compute FIPS 203's and FIPS 204's
@@ -50,8 +52,8 @@ Security reports and the security properties: see [SECURITY.md](SECURITY.md).
 | `basis/` | The Python verification host and the FIPS 203/204 reference transcriptions |
 | `check/` | Cross-checks of kernel, interpreter, fixed point, circuit and JAX |
 | `formal/` | Lean and Rocq proofs, circuit proofs (`prove.py`), Z3 (`z3/`), TLA+ (`tla/`) |
-| `tests/` | Tests against the reference, ACVP vectors, OpenSSL, the PKCS#11 module |
-| `vectors/` | NIST's ACVP vectors (provenance in `vectors/README.md`) |
+| `tests/` | Tests against the reference, ACVP vectors, OpenSSL, the PKCS#11 module (the Rust host's, Wycheproof's among them, are in `host/tests/`) |
+| `vectors/` | NIST's ACVP vectors and Wycheproof's (provenance in `vectors/README.md`) |
 
 ## Building
 
