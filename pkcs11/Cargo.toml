@@ -1,6 +1,6 @@
 [package]
 name = "basis-pkcs11"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Basis's ML-KEM and ML-DSA as a PKCS#11 3.2 module (a soft token)"
 license = "AGPL-3.0-only"

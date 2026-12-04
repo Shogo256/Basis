@@ -1,6 +1,6 @@
 [package]
 name = "basis-rustls"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Basis's ML-KEM and ML-DSA as a rustls crypto provider: X25519MLKEM768 and MLKEM768 key exchange, ML-DSA certificates and handshake signatures"
 license = "AGPL-3.0-only"
