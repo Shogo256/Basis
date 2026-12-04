@@ -10,7 +10,7 @@ categories = ["cryptography"]
 # The crate is published by scripts/package-crate.sh, which puts the ρ
 # sources inside it; set the name crates.io gives it there.
 publish = false
-include = ["src/**", "build.rs", "kernels/*.rho", "README.md", "LICENSE"]
+include = ["src/**", "build.rs", "kernels/*.rho", "README.md", "LICENSE", "NOTICE"]
 
 # The kernels are compiled by rhoc (build.rs) from ../kernels/mlkem.rho, as
 # basis/kernels.py compiles them, and linked in as static libraries;

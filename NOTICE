@@ -1,0 +1,45 @@
+Basis
+Copyright 2026 Shogo Toda
+
+Basis is available under either of two licenses:
+
+  - the GNU Affero General Public License, version 3 only (see LICENSE),
+    together with the PKCS#11 exception below; or
+  - a commercial license from Shogo Toda (see "Commercial license" below).
+
+
+PKCS#11 exception
+
+Additional permission under section 7 of the GNU Affero General Public
+License, version 3:
+
+A program that uses the Basis PKCS#11 module (libbasis_pkcs11.so) only by
+loading it at run time and calling it through the functions of the PKCS#11
+(Cryptoki) interface, as published by OASIS, is not covered by this License
+merely because it does so. You may license and distribute such a program
+under terms of your choice, and you may distribute an unmodified copy of
+the module alongside it, provided the module itself stays under this
+License and its source is offered as this License requires.
+
+This permission covers programs on the other side of the PKCS#11 interface
+only. It does not extend to the module itself or to any modified version of
+it, to the `basis` crate, the kernels, the rustls provider or any other
+part of Basis, or to a program that links or includes any of these other
+than through that interface.
+
+
+Commercial license
+
+A commercial license replaces the AGPL for organisations that cannot meet
+it: for instance, to build the `basis` crate or the rustls provider into a
+product, or to ship a modified module, without releasing that product's
+source. Contact Shogo Toda — shogo.ip.che.256@gmail.com. Say who you are,
+what you would build with Basis, and how it would be shipped or offered.
+
+
+Third-party material
+
+third_party/ holds test vectors that are not part of Basis and keep their
+own terms: NIST's ACVP vectors (third_party/acvp, NIST's notice in its
+LICENSE) and Wycheproof's (third_party/wycheproof, Apache License 2.0, in
+its LICENSE). Neither license above applies to them.

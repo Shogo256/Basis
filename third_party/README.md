@@ -1,4 +1,9 @@
-# Test vectors
+# Third-party test vectors
+
+Nothing in this directory is part of Basis or under its license. `acvp/` is
+NIST's, under the notice in `acvp/LICENSE`; `wycheproof/` is Wycheproof's,
+under the Apache License 2.0 in `wycheproof/LICENSE`. The files are as
+their sources publish them, unmodified: the SHA-256 of each is below.
 
 `acvp/` holds NIST's ACVP vectors for FIPS 203 and FIPS 204, the
 `internalProjection.json` of each test set, which carries inputs and expected

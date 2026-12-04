@@ -46,4 +46,4 @@ assert!(dsa.verify(&pk, b"message", &sig, b"context"));
 
 ## License
 
-AGPL-3.0.
+AGPL-3.0, or a commercial license; see NOTICE.

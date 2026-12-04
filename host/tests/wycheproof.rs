@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Wycheproof's vectors (../vectors/wycheproof) for ChaCha20-Poly1305,
+//! Wycheproof's vectors (../third_party/wycheproof) for ChaCha20-Poly1305,
 //! ML-KEM and ML-DSA: every test case of every file, held to its result.
 //! A valid case is to give the bytes it names; an invalid one is to be
 //! refused. An input of a length the crate's types cannot take (a nonce
@@ -10,7 +10,7 @@ use basis::json::Value;
 use basis::{aead, encapsulation_key_check, DsaParameterSet, MlDsa, MlKem, ParameterSet};
 
 fn file(name: &str) -> Value {
-    let path = format!("{}/../vectors/wycheproof/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../third_party/wycheproof/{name}.json", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     basis::json::parse(&text).unwrap()
 }

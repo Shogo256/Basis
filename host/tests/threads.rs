@@ -24,7 +24,7 @@ fn every_kernel_is_reentrant() {
 
 #[test]
 fn eight_threads_at_once_get_what_one_gets() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../vectors/acvp/ML-KEM-encapDecap-FIPS203.json");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../third_party/acvp/ML-KEM-encapDecap-FIPS203.json");
     let v: basis::json::Value = basis::json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
     // (parameter set, ek, m, c, k): the encapsulation cases of all three sets.
     let mut cases = Vec::new();

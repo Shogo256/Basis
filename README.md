@@ -53,14 +53,14 @@ Security reports and the security properties: see [SECURITY.md](SECURITY.md).
 | `check/` | Cross-checks of kernel, interpreter, fixed point, circuit and JAX |
 | `formal/` | Lean and Rocq proofs, circuit proofs (`prove.py`), Z3 (`z3/`), TLA+ (`tla/`) |
 | `tests/` | Tests against the reference, ACVP vectors, OpenSSL, the PKCS#11 module (the Rust host's, Wycheproof's among them, are in `host/tests/`) |
-| `vectors/` | NIST's ACVP vectors and Wycheproof's (provenance in `vectors/README.md`) |
+| `third_party/` | NIST's ACVP vectors and Wycheproof's, under their own terms (provenance in `third_party/README.md`) |
 
 ## Building
 
 Requirements: Nix (the development shell provides Rust, Python, Lean, Rocq,
 Yosys, SymbiYosys and the solvers), and ρ's compiler `rhoc`.
 
-Build ρ next to this checkout (Basis is tested with ρ at `fcdb557`):
+Build ρ next to this checkout (Basis is tested with ρ 1.2.0, `494f15d`):
 
 ```bash
 git clone https://github.com/Shogo256/Rho_Lang ../ρ_Lang
@@ -296,4 +296,10 @@ Benchmarks:
 
 ## License
 
-AGPL-3.0; see [LICENSE](LICENSE).
+AGPL-3.0, with an exception for programs that only load the PKCS#11 module
+and call it through the PKCS#11 interface: they stay under whatever terms
+you choose; see [NOTICE](NOTICE). A commercial license is available for
+products and services that cannot meet the AGPL, such as those that build
+the `basis` crate in; NOTICE says whom to ask. Contributions are taken on
+the terms in [CONTRIBUTING.md](CONTRIBUTING.md). The test vectors in
+`third_party/` are NIST's and Wycheproof's and keep their own terms.

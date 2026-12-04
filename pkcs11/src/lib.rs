@@ -639,6 +639,13 @@ pub unsafe extern "C" fn basis_p11_GetSessionInfo(session: Handle, info: *mut Se
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The process killed while the PIN is tried, for the tests: try_pin
+    /// stops where Argon2id would run.
+    static KILLED_IN_THE_TRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// With the directory locked: `pin` tried against `who`'s wrap in the
 /// record. A wrong PIN is counted, a right one clears the count, and a PIN
 /// locked by its count is not tried at all. The record and the master key.
@@ -656,6 +663,10 @@ fn try_pin(s: &State, who: c_ulong, pin: &[u8]) -> Result<(Token, MasterKey), Rv
     let set = |token: &mut Token, n: u8| if who == CKU_SO { token.so_fails = n } else { token.user_fails = n };
     set(&mut token, fails + 1);
     s.store.write_token(&token).map_err(|_| CKR_DEVICE_ERROR)?;
+    #[cfg(test)]
+    if KILLED_IN_THE_TRY.get() {
+        return Err(CKR_FUNCTION_FAILED);
+    }
     let master = wrap.unwrap(pin);
     if master.is_some() {
         set(&mut token, 0);
@@ -2063,5 +2074,34 @@ mod tests {
         for what in ["C_Sign", "C_Verify", "C_EncapsulateKey", "C_DecapsulateKey", "decaps any ct", "verify any sig", "encaps real key"] {
             assert!(seen.keys().any(|(w, _)| *w == what), "no case reached {what}");
         }
+    }
+
+    /// A try is spent before the PIN is tried (Argon2id, the part that
+    /// takes time): a process killed while it runs has spent it.
+    #[test]
+    fn a_try_is_spent_before_the_pin_is_tried() {
+        let _one = MODULE.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("basis-tries-{}", std::process::id()));
+        std::env::set_var("BASIS_TOKEN_DIR", &dir);
+        let s = State::new();
+        let master = Zeroizing::new(store::random::<32>().unwrap());
+        let t = Token {
+            label: [b' '; 32],
+            epoch: [1; 16],
+            so_fails: 0,
+            user_fails: 0,
+            so: Wrap::new(&master, b"so-pin").unwrap(),
+            user: Some(Wrap::new(&master, b"user-pin").unwrap()),
+        };
+        s.store.write_token(&t).unwrap();
+        let fails = || s.store.token().unwrap().unwrap().user_fails;
+
+        KILLED_IN_THE_TRY.set(true);
+        assert!(try_pin(&s, CKU_USER, b"user-pin").is_err());
+        KILLED_IN_THE_TRY.set(false);
+        assert_eq!(fails(), 1, "the right PIN, its process killed as it was tried");
+        assert!(try_pin(&s, CKU_USER, b"user-pin").is_ok());
+        assert_eq!(fails(), 0, "the right PIN clears the count");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

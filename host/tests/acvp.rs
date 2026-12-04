@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Layer 2 for the Rust host: NIST's ACVP vectors for FIPS 203
-//! (../vectors/acvp), every test case of every parameter set, byte for
+//! (../third_party/acvp), every test case of every parameter set, byte for
 //! byte, as tests/test_kat.py holds the Python host to them.
 
 use basis::{decapsulation_key_check, encapsulation_key_check, MlKem, ParameterSet};
 
 fn groups(name: &str) -> Vec<basis::json::Value> {
-    let path = format!("{}/../vectors/acvp/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../third_party/acvp/{name}.json", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let v: basis::json::Value = basis::json::parse(&text).unwrap();
     v["testGroups"].as_array().unwrap().to_vec()

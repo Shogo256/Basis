@@ -16,7 +16,7 @@ permissions:
 
 env:
   RHO_REPOSITORY: Shogo256/Rho_Lang
-  RHO_COMMIT: fcdb557db2f65c74166f74ff86e2dea0166c774b
+  RHO_COMMIT: 494f15d58e200a22565c3348eb730885f2cebc38
 
 jobs:
   heavy:

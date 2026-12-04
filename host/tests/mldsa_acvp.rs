@@ -5,7 +5,7 @@
 use basis::{DsaParameterSet, MlDsa, PreHash};
 
 fn groups(name: &str) -> Vec<basis::json::Value> {
-    let path = format!("{}/../vectors/acvp/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../third_party/acvp/{name}.json", env!("CARGO_MANIFEST_DIR"));
     let v: basis::json::Value = basis::json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
     v["testGroups"].as_array().unwrap().to_vec()
 }

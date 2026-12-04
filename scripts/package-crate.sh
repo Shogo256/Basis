@@ -7,10 +7,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../host"
 CARGO_FLAGS=(${CARGO_FLAGS:-})
-trap 'rm -rf kernels LICENSE' EXIT
+trap 'rm -rf kernels LICENSE NOTICE' EXIT
 mkdir -p kernels
 cp ../kernels/mlkem.rho ../kernels/mldsa.rho kernels/
-cp ../LICENSE LICENSE
+cp ../LICENSE ../NOTICE .
 cargo package --allow-dirty "${CARGO_FLAGS[@]}"
 if [ "${1:-}" = "--publish" ]; then
     cargo publish --allow-dirty "${CARGO_FLAGS[@]}"

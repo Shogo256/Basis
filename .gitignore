@@ -8,6 +8,7 @@ __pycache__/
 /formal/tla/states/
 /host/kernels/
 /host/LICENSE
+/host/NOTICE
 /rustls/target/
 /formal/rocq/*.vo
 /formal/rocq/*.vok
