@@ -31,12 +31,14 @@ than through that interface.
 
 Commercial license
 
-A commercial license replaces the AGPL for organisations that cannot meet
-it: for instance, to build the `basis` crate or the rustls provider into a
-product, or to ship a modified module, without releasing that product's
-source. Contact Shogo Toda, Ackermann Computing —
-shogo.ip.che.256@gmail.com. Say who you are, what you would build with
-Basis, and how it would be shipped or offered.
+A commercial license is in preparation; it is to be offered once a
+third-party security audit of Basis is complete. It will replace the AGPL
+for organisations that cannot meet it: for instance, to build the `basis`
+crate or the rustls provider into a product, or to ship a modified module,
+without releasing that product's source. To ask about it, contact Shogo
+Toda, Ackermann Computing — ackermanncomputing.license@gmail.com. Say who
+you are, what you would build with Basis, and how it would be shipped or
+offered.
 
 Ackermann Computing is the name Shogo Toda does business under; the
 licensor, under either license, is Shogo Toda.

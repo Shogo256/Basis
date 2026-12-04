@@ -304,8 +304,9 @@ Benchmarks:
 
 AGPL-3.0, with an exception for programs that only load the PKCS#11 module
 and call it through the PKCS#11 interface: they stay under whatever terms
-you choose; see [NOTICE](NOTICE). A commercial license is available for
-products and services that cannot meet the AGPL, such as those that build
-the `basis` crate in; NOTICE says whom to ask. Contributions are taken on
+you choose; see [NOTICE](NOTICE). A commercial license is in preparation
+for products and services that cannot meet the AGPL, such as those that
+build the `basis` crate in; it is to be offered once a third-party security
+audit is complete. NOTICE says whom to ask. Contributions are taken on
 the terms in [CONTRIBUTING.md](CONTRIBUTING.md). The test vectors in
 `third_party/` are NIST's and Wycheproof's and keep their own terms.
