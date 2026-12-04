@@ -16,8 +16,8 @@ permissions:
 
 env:
   RHO_REPOSITORY: Shogo256/Rho_Lang
-  # The tag v1.3.0.
-  RHO_COMMIT: 7b6a2d88c88e8f079ebf37b27e30f868237bf7de
+  # The tag v1.3.1.
+  RHO_COMMIT: 01b34454c1d92a7eccaecf583514caf02de6f40a
 
 jobs:
   heavy:
