@@ -1,5 +1,5 @@
 Basis
-Copyright 2026 Shogo Toda
+Copyright 2026 Shogo Toda (Ackermann Computing)
 
 Basis is available under either of two licenses:
 
@@ -35,6 +35,9 @@ it: for instance, to build the `basis` crate or the rustls provider into a
 product, or to ship a modified module, without releasing that product's
 source. Contact Shogo Toda — shogo.ip.che.256@gmail.com. Say who you are,
 what you would build with Basis, and how it would be shipped or offered.
+
+Ackermann Computing is the name Shogo Toda does business under; the
+licensor, under either license, is Shogo Toda.
 
 
 Third-party material
