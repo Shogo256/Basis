@@ -5,7 +5,8 @@ Basis is available under either of two licenses:
 
   - the GNU Affero General Public License, version 3 only (see LICENSE),
     together with the PKCS#11 exception below; or
-  - a commercial license from Shogo Toda (see "Commercial license" below).
+  - a commercial license from Shogo Toda, trading as Ackermann Computing
+    (see "Commercial license" below).
 
 
 PKCS#11 exception
@@ -33,8 +34,9 @@ Commercial license
 A commercial license replaces the AGPL for organisations that cannot meet
 it: for instance, to build the `basis` crate or the rustls provider into a
 product, or to ship a modified module, without releasing that product's
-source. Contact Shogo Toda — shogo.ip.che.256@gmail.com. Say who you are,
-what you would build with Basis, and how it would be shipped or offered.
+source. Contact Shogo Toda, Ackermann Computing —
+shogo.ip.che.256@gmail.com. Say who you are, what you would build with
+Basis, and how it would be shipped or offered.
 
 Ackermann Computing is the name Shogo Toda does business under; the
 licensor, under either license, is Shogo Toda.
