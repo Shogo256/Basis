@@ -16,7 +16,8 @@ permissions:
 env:
   # The ρ that Basis is tested with (README, "Building").
   RHO_REPOSITORY: Shogo256/Rho_Lang
-  RHO_COMMIT: 494f15d58e200a22565c3348eb730885f2cebc38
+  # The tag v1.3.0.
+  RHO_COMMIT: 7b6a2d88c88e8f079ebf37b27e30f868237bf7de
 
 jobs:
   checks:

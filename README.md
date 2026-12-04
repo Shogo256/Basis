@@ -60,10 +60,11 @@ Security reports and the security properties: see [SECURITY.md](SECURITY.md).
 Requirements: Nix (the development shell provides Rust, Python, Lean, Rocq,
 Yosys, SymbiYosys and the solvers), and ρ's compiler `rhoc`.
 
-Build ρ next to this checkout (Basis is tested with ρ 1.2.0, `494f15d`):
+Build ρ next to this checkout. Basis is tested with ρ 1.3.0, the tag
+`v1.3.0`:
 
 ```bash
-git clone https://github.com/Shogo256/Rho_Lang ../ρ_Lang
+git clone --branch v1.3.0 https://github.com/Shogo256/Rho_Lang ../ρ_Lang
 ```
 
 ```bash
