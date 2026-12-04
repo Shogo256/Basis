@@ -7,8 +7,13 @@ in [ρ](https://github.com/Shogo256/Rho_Lang) and compiled to native
 vector kernels; the algorithms around it are a Rust crate, and both are
 available to applications as a PKCS#11 3.2 module.
 
-- **No third-party code**: the `basis` crate and the PKCS#11 module depend
-  on nothing but Rust's standard library. Every primitive they use is
+The core has no dependencies: the `basis` crate and the PKCS#11 module are
+built on Rust's standard library alone. The one exception is the rustls
+provider, an adapter kept in a crate of its own, which depends on rustls
+and ring.
+
+- **No third-party code in the core**: the `basis` crate and the PKCS#11
+  module depend on no crate. Every primitive they use is
   written here from its specification: Keccak, SHA-3 and SHAKE (FIPS 202),
   the SHA-2 family (FIPS 180-4), BLAKE2b (RFC 7693), Argon2id (RFC 9106),
   ChaCha20-Poly1305 (RFC 8439), constant-time comparison and selection,
