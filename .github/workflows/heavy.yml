@@ -2,8 +2,9 @@
 # circuits as written and fused (Verilator), the circuits' arithmetic
 # proved by SymbiYosys, and Z3's direct proofs that the kernels' floating
 # point computes the integers (formal/z3/exact.py; the bounds and every-
-# input checks run in ci.yml). Timing (ct/dudect.py) is measured on a quiet
-# machine instead: shared runners are too noisy for it.
+# input checks run in ci.yml; the six it records as unsettled are tried
+# for ten minutes each and reported open). Timing (ct/dudect.py) is
+# measured on a quiet machine instead: shared runners are too noisy for it.
 name: Heavy checks
 
 on:
